@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ExCode - Visualisasi Kodingan & GitHub Repo</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Nunito & Fira Code -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;600&family=Nunito:wght@700;800;900&display=swap" rel="stylesheet">
+
+  <!-- Custom Styles -->
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body class="min-h-screen flex flex-col justify-between">
+
+  <!-- ================= TOP BAR (ALA DUOLINGO) ================= -->
+  <header class="bg-white border-b-2 border-gray-200 px-6 py-3 sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto flex items-center justify-between gap-6">
+      
+      <!-- Logo & Tombol Buka GitHub Repo -->
+      <div class="flex items-center gap-3">
+        <a href="#" class="flex items-center gap-2 font-black text-xl text-[#58cc02] tracking-tight mr-1 select-none hover:opacity-90 transition-opacity">
+          <span class="text-2xl">⚡</span>
+          <span>ExCode</span>
+        </a>
+        <button onclick="openGithubModal()" class="duo-btn duo-outline px-3 py-2 text-sm gap-2" title="Ganti Repo / File GitHub">
+          <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
+          <span id="activeRepoLabel">Pilih Repo GitHub</span>
+        </button>
+      </div>
+
+      <!-- Progress Bar Eksekusi Kode -->
+      <div class="flex-1 max-w-xl flex items-center gap-3">
+        <button onclick="resetVisualizer()" class="text-gray-400 hover:text-gray-600 font-black text-xl" title="Ulangi dari Baris 1">↺</button>
+        <div class="w-full bg-gray-200 h-4 rounded-full overflow-hidden p-0.5">
+          <div id="progressBar" class="bg-[#58cc02] h-full rounded-full transition-all duration-300 relative" style="width: 0%">
+            <div class="bg-white/30 h-1.5 rounded-full mx-2 mt-0.5"></div>
+          </div>
+        </div>
+        <span id="stepCounterText" class="text-xs font-extrabold text-gray-400 whitespace-nowrap">0 / 0</span>
+      </div>
+
+      <!-- Status Gamifikasi (Streak, Hati, XP) -->
+      <div class="flex items-center gap-5 text-base font-extrabold">
+        <div class="flex items-center gap-1.5 text-orange-500" title="Streak Belajar Kode">
+          <span>🔥</span> <span id="streakCount">5</span>
+        </div>
+        <div class="flex items-center gap-1.5 text-red-500" title="Nyawa Tebakan">
+          <span>❤️</span> <span id="heartCount">5</span>
+        </div>
+        <div class="flex items-center gap-1.5 text-sky-500" title="Total XP">
+          <span>💎</span> <span id="xpCount">120</span>
+        </div>
+      </div>
+
+    </div>
+  </header>
+
+  <!-- ================= MAIN CONTENT ================= -->
+  <main class="max-w-6xl w-full mx-auto px-6 py-6 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    
+    <!-- KOLOM KIRI: KODE EDITOR & VIEWER (7 Kolom) -->
+    <section class="lg:col-span-7 flex flex-col gap-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <span id="fileBadge" class="bg-sky-100 text-sky-600 text-xs font-black px-3 py-1 rounded-full uppercase">JavaScript / Python / PHP</span>
+          <h2 class="text-xl font-black text-gray-700 mt-1" id="currentFileName">contoh_logika_saldo.js</h2>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <!-- Toggle Mode: Nonton vs Tantangan Kuis -->
+          <button id="quizModeBtn" onclick="toggleQuizMode()" class="duo-btn duo-outline px-3 py-1.5 text-xs gap-1.5 selected">
+            🎯 Mode Tantangan: ON
+          </button>
+          <button id="editCodeBtn" onclick="toggleEditMode()" class="duo-btn duo-outline px-3 py-1.5 text-xs">
+            ✏️ Edit Kode
+          </button>
+        </div>
+      </div>
+
+      <!-- Kotak Kodingan -->
+      <div class="duo-card overflow-hidden relative">
+        <!-- Mode Baris-demi-Baris (Visualizer) -->
+        <div id="codeLinesContainer" class="p-4 code-font text-sm space-y-1 max-h-[420px] overflow-y-auto">
+          <!-- Baris kode dirender via JS -->
+        </div>
+
+        <!-- Mode Edit Bebas (Textarea) -->
+        <div id="codeEditorContainer" class="hidden p-4 bg-slate-900">
+          <textarea id="rawCodeInput" rows="12" class="w-full bg-slate-900 text-emerald-400 code-font text-sm focus:outline-none resize-none" spellcheck="false"></textarea>
+          <div class="flex justify-end mt-2">
+            <button onclick="applyEditedCode()" class="duo-btn duo-green px-4 py-2 text-xs">Simpan & Bedah Kode Ini</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pilihan Preset Contoh Bahasa -->
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <span class="font-bold text-gray-400 mr-1">Coba Bahasa Lain:</span>
+        <button onclick="loadSample('js')" class="duo-btn duo-outline px-3 py-1">JavaScript (Diskon)</button>
+        <button onclick="loadSample('php')" class="duo-btn duo-outline px-3 py-1">PHP (Cek Stok)</button>
+        <button onclick="loadSample('python')" class="duo-btn duo-outline px-3 py-1">Python (Looping)</button>
+      </div>
+    </section>
+
+    <!-- KOLOM KANAN: PANGGUNG VISUALISASI MEMORI & KUIS (5 Kolom) -->
+    <section class="lg:col-span-5 flex flex-col gap-5">
+
+      <!-- KARTU TANTANGAN TEBAKAN (Muncul saat Mode Tantangan aktif) -->
+      <div id="quizChallengeCard" class="hidden duo-card p-5 border-[#84d8ff] bg-[#f0faff] animate-pop">
+        <div class="flex items-center gap-2 text-sky-600 font-black text-xs uppercase tracking-wider mb-1">
+          <span>⚡ Tantangan Tebak Variabel!</span>
+        </div>
+        <h3 id="quizQuestionText" class="text-lg font-black text-gray-800 mb-4">
+          Berapa nilai variabel 'saldo' setelah baris ini jalan?
+        </h3>
+        <div id="quizOptionsGrid" class="grid grid-cols-2 gap-3">
+          <!-- Opsi tombol dirender via JS -->
+        </div>
+      </div>
+
+      <!-- LACI MEMORI GUDANG DATA -->
+      <div class="duo-card p-5">
+        <div class="flex items-center justify-between mb-4">
+          <div class="flex items-center gap-2">
+            <span class="text-2xl">🗄️</span>
+            <div>
+              <h3 class="font-black text-gray-700 leading-tight">MEMORI GUDANG DATA</h3>
+              <p class="text-xs text-gray-400 font-bold">Isi laci variabel saat ini (RAM)</p>
+            </div>
+          </div>
+          <span id="memoryCountBadge" class="bg-amber-100 text-amber-700 text-xs font-black px-2.5 py-1 rounded-lg">0 Laci</span>
+        </div>
+
+        <!-- Rak Laci Variabel -->
+        <div id="memoryRack" class="grid grid-cols-2 gap-3 min-h-[150px] p-3 bg-amber-50/70 border-2 border-amber-200/80 rounded-2xl">
+          <div class="col-span-2 flex flex-col items-center justify-center text-gray-400 py-8 text-center">
+            <span class="text-3xl mb-1">📦</span>
+            <p class="text-xs font-bold">Gudang memori masih kosong.<br>Tekan "JALANKAN BARIS" di bawah!</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- EVALUASI LOGIKA & OUTPUT CONSOLE -->
+      <div class="duo-card p-5">
+        <div class="flex items-center gap-2 mb-3">
+          <span class="text-xl">🖥️</span>
+          <h3 class="font-black text-gray-700">LAYAR OUTPUT & LOGIKA</h3>
+        </div>
+        
+        <!-- Badge Kondisi If/Loop -->
+        <div id="conditionBadgeContainer" class="hidden mb-3 p-3 rounded-xl border-2 flex items-center justify-between">
+          <span id="conditionExpr" class="code-font text-xs font-bold">saldo > 10000</span>
+          <span id="conditionResult" class="text-xs font-black px-2.5 py-0.5 rounded-full uppercase">TRUE</span>
+        </div>
+
+        <!-- Output Console -->
+        <div id="consoleBox" class="bg-slate-900 text-emerald-400 code-font text-xs p-3.5 rounded-xl min-h-[70px] space-y-1">
+          <span class="text-slate-500">// Output console/echo akan tampil di sini...</span>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- ================= BOTTOM ACTION BAR (ALA DUOLINGO) ================= -->
+  <footer id="bottomBar" class="bg-white border-t-2 border-gray-200 px-6 py-4 sticky bottom-0 z-20 transition-colors duration-300">
+    <div class="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
+      
+      <!-- Maskot & Balon Penjelasan -->
+      <div class="flex items-center gap-4">
+        <div id="mascotAvatar" class="w-14 h-14 rounded-2xl bg-[#58cc02] border-b-4 border-[#58a700] flex items-center justify-center text-3xl shadow-sm shrink-0">
+          🦉
+        </div>
+        <div class="bg-gray-100 border-2 border-gray-200 rounded-2xl px-4 py-2.5 max-w-xl">
+          <p id="explanationTitle" class="text-xs font-black uppercase text-gray-400">SIAP MEMBEDAH KODE!</p>
+          <p id="explanationText" class="text-sm sm:text-base font-extrabold text-gray-700">
+            Klik tombol hijau di kanan untuk melihat bagaimana kodinganmu dieksekusi baris demi baris!
+          </p>
+        </div>
+      </div>
+
+      <!-- Tombol Kontrol (Prev / Next) -->
+      <div class="flex items-center gap-3 w-full sm:w-auto justify-end">
+        <button id="prevBtn" onclick="prevStep()" disabled class="duo-btn duo-outline px-5 py-3.5 text-sm">
+          ◀ Mundur
+        </button>
+        <button id="nextBtn" onclick="nextStep()" class="duo-btn duo-green px-8 py-3.5 text-base flex-1 sm:flex-initial">
+          JALANKAN BARIS ▶
+        </button>
+      </div>
+
+    </div>
+  </footer>
+
+  <!-- ================= MODAL LOGIN & PILIH REPO GITHUB ================= -->
+  <div id="githubModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="duo-card max-w-2xl w-full p-6 max-h-[90vh] flex flex-col">
+      
+      <!-- Header Modal -->
+      <div class="flex items-center justify-between border-b-2 border-gray-100 pb-4 mb-4">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-gray-900 text-white flex items-center justify-center">
+            <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
+          </div>
+          <div>
+            <h2 class="text-xl font-black text-gray-800">Hubungkan GitHub & Pilih Repo</h2>
+            <p class="text-xs text-gray-400 font-bold">Ambil projek langsung dari akun GitHub kamu untuk dibedah!</p>
+          </div>
+        </div>
+        <button onclick="closeGithubModal()" class="text-gray-400 hover:text-gray-600 text-2xl font-black">✕</button>
+      </div>
+
+      <!-- Form Koneksi GitHub -->
+      <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 mb-4">
+        <div class="sm:col-span-5">
+          <label class="text-xs font-extrabold text-gray-500 uppercase">Username GitHub</label>
+          <input id="ghUsernameInput" type="text" placeholder="contoh: torvalds / username kamu" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border-2 border-gray-200 font-bold text-sm focus:border-sky-400 focus:outline-none">
+        </div>
+        <div class="sm:col-span-5">
+          <label class="text-xs font-extrabold text-gray-500 uppercase">Personal Token (Opsional - Repo Private)</label>
+          <input id="ghTokenInput" type="password" placeholder="ghp_xxxxxxxxxxxx" class="w-full mt-1 px-3.5 py-2.5 rounded-xl border-2 border-gray-200 font-bold text-sm focus:border-sky-400 focus:outline-none">
+        </div>
+        <div class="sm:col-span-2 flex items-end">
+          <button onclick="fetchGithubRepos()" class="duo-btn duo-blue w-full py-2.5 text-xs">
+            Ambil Repo
+          </button>
+        </div>
+      </div>
+
+      <!-- Tombol Cepat Demo Repo -->
+      <div class="bg-amber-50 border-2 border-amber-200 rounded-xl p-3 mb-4 flex items-center justify-between">
+        <div class="text-xs">
+          <span class="font-black text-amber-800">🌟 Mau langsung coba simulasi Repo Projek?</span>
+          <p class="text-amber-700 font-bold">Klik tombol di samping untuk memuat contoh repositori E-Commerce & Absensi siap pakai.</p>
+        </div>
+        <button onclick="loadDemoRepos()" class="duo-btn duo-green px-3 py-2 text-xs shrink-0">
+          Muat Repo Contoh
+        </button>
+      </div>
+
+      <!-- Area Daftar Repo & File (2 Langkah) -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 flex-1 overflow-hidden">
+        <!-- Daftar Repositori -->
+        <div class="border-2 border-gray-200 rounded-2xl p-3 flex flex-col overflow-hidden">
+          <h4 class="text-xs font-black uppercase text-gray-400 mb-2">1. Pilih Repositori (<span id="repoCountText">0</span>)</h4>
+          <div id="repoListContainer" class="space-y-2 overflow-y-auto flex-1 pr-1 max-h-60">
+            <p class="text-xs text-gray-400 font-bold py-6 text-center">Masukkan username GitHub di atas atau klik "Muat Repo Contoh".</p>
+          </div>
+        </div>
+
+        <!-- Daftar File di Dalam Repo -->
+        <div class="border-2 border-gray-200 rounded-2xl p-3 flex flex-col overflow-hidden">
+          <h4 class="text-xs font-black uppercase text-gray-400 mb-2">2. Pilih File Kodingan</h4>
+          <div id="fileListContainer" class="space-y-2 overflow-y-auto flex-1 pr-1 max-h-60">
+            <p class="text-xs text-gray-400 font-bold py-6 text-center">Pilih salah satu repositori di sebelah kiri terlebih dahulu.</p>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ================= SCRIPTS MODULAR ================= -->
+  <script src="js/data.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/github.js"></script>
+</body>
+</html>

@@ -35,7 +35,13 @@ type GenerateQuizRequest struct {
 // Middleware CORS agar frontend Svelte bisa request tanpa hambatan
 func enableCORS(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		if origin := r.Header.Get("Origin"); origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Vary", "Origin")
+		} else {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
@@ -109,6 +115,9 @@ func main() {
 			},
 		})
 	}))
+
+	// 3. GitHub OAuth & Repo Import Proxy
+	registerGitHubRoutes(mux)
 
 	server := &http.Server{
 		Addr:         ":" + port,

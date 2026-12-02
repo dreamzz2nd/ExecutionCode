@@ -1,4 +1,10 @@
-// ================= INTEGRASI GITHUB API (TYPESCRIPT) =================
+// ================= INTEGRASI GITHUB OAUTH & REPO API (TYPESCRIPT) =================
+
+export interface GithubUser {
+  login: string;
+  name?: string;
+  avatar_url?: string;
+}
 
 export interface GithubRepo {
   name: string;
@@ -6,6 +12,7 @@ export interface GithubRepo {
   description: string;
   language: string;
   default_branch?: string;
+  private?: boolean;
   isDemo?: boolean;
   files?: Array<{ path: string; sampleKey: string }>;
 }
@@ -15,43 +22,95 @@ export interface GithubFileNode {
   type: string;
 }
 
-export async function fetchUserRepos(username: string, token: string = ''): Promise<GithubRepo[]> {
-  const headers: Record<string, string> = { Accept: 'application/vnd.github.v3+json' };
-  if (token) headers['Authorization'] = `token ${token}`;
-
-  const url = token && !username
-    ? `https://api.github.com/user/repos?sort=updated&per_page=30`
-    : `https://api.github.com/users/${encodeURIComponent(username)}/repos?sort=updated&per_page=30`;
-
-  const res = await fetch(url, { headers });
-  if (!res.ok) throw new Error('Gagal mengambil repo. Pastikan username/token benar.');
-  return await res.json();
+interface ApiResponse<T> {
+  success: boolean;
+  message: string;
+  data?: T;
 }
 
-export async function fetchRepoTree(fullName: string, defaultBranch: string = 'main', token: string = ''): Promise<GithubFileNode[]> {
-  const headers: Record<string, string> = { Accept: 'application/vnd.github.v3+json' };
-  if (token) headers['Authorization'] = `token ${token}`;
-
-  const treeUrl = `https://api.github.com/repos/${fullName}/git/trees/${defaultBranch}?recursive=1`;
-  const res = await fetch(treeUrl, { headers });
-  if (!res.ok) throw new Error('Gagal membaca struktur pohon file repo ini.');
-  const data = await res.json();
-
-  const codeExtensions = /\.(js|ts|py|php|go|java|c|cpp|rb)$/i;
-  return (data.tree || [])
-    .filter((item: GithubFileNode) => item.type === 'blob' && codeExtensions.test(item.path))
-    .slice(0, 40);
+async function parseApiResponse<T>(res: Response, fallbackMsg: string): Promise<T> {
+  const payload = (await res.json().catch(() => null)) as ApiResponse<T> | null;
+  if (!res.ok || !payload?.success) {
+    throw new Error(payload?.message || fallbackMsg);
+  }
+  return payload.data as T;
 }
 
-export async function fetchFileContent(fullName: string, filePath: string, token: string = ''): Promise<string> {
-  const headers: Record<string, string> = { Accept: 'application/vnd.github.v3+json' };
-  if (token) headers['Authorization'] = `token ${token}`;
+export function getGithubLoginUrl(): string {
+  return '/api/auth/github/login';
+}
 
-  const url = `https://api.github.com/repos/${fullName}/contents/${filePath}`;
-  const res = await fetch(url, { headers });
-  if (!res.ok) throw new Error('Gagal mengunduh isi file.');
-  const data = await res.json();
+export async function fetchGithubAuthStatus(): Promise<GithubUser | null> {
+  const res = await fetch('/api/auth/me', { credentials: 'include' });
+  if (!res.ok) return null;
+  const data = await parseApiResponse<{ authenticated: boolean; user?: GithubUser }>(
+    res,
+    'Gagal memeriksa status login GitHub.'
+  );
+  return data.authenticated && data.user ? data.user : null;
+}
 
-  // Decode Base64 UTF-8
-  return decodeURIComponent(escape(atob(data.content.replace(/\n/g, ''))));
+export async function logoutGithub(): Promise<void> {
+  const res = await fetch('/api/auth/logout', {
+    method: 'POST',
+    credentials: 'include',
+  });
+  await parseApiResponse<unknown>(res, 'Gagal logout dari GitHub.');
+}
+
+export async function fetchMyRepos(): Promise<GithubRepo[]> {
+  const res = await fetch('/api/github/repos', { credentials: 'include' });
+  return await parseApiResponse<GithubRepo[]>(
+    res,
+    'Gagal mengambil daftar repositori akun GitHub Anda.'
+  );
+}
+
+export async function fetchUserRepos(username: string): Promise<GithubRepo[]> {
+  const query = username.trim()
+    ? `?username=${encodeURIComponent(username.trim())}`
+    : '';
+  const res = await fetch(`/api/github/repos${query}`, { credentials: 'include' });
+  return await parseApiResponse<GithubRepo[]>(
+    res,
+    'Gagal mengambil repo. Pastikan username benar.'
+  );
+}
+
+export async function fetchRepoTree(
+  fullName: string,
+  defaultBranch: string = 'main'
+): Promise<GithubFileNode[]> {
+  const params = new URLSearchParams({
+    repo: fullName,
+    branch: defaultBranch || 'main',
+  });
+  const res = await fetch(`/api/github/tree?${params.toString()}`, {
+    credentials: 'include',
+  });
+  return await parseApiResponse<GithubFileNode[]>(
+    res,
+    'Gagal membaca struktur pohon file repo ini.'
+  );
+}
+
+export async function fetchFileContent(
+  fullName: string,
+  filePath: string,
+  branch: string = ''
+): Promise<string> {
+  const params = new URLSearchParams({
+    repo: fullName,
+    path: filePath,
+  });
+  if (branch) params.set('branch', branch);
+
+  const res = await fetch(`/api/github/file?${params.toString()}`, {
+    credentials: 'include',
+  });
+  const data = await parseApiResponse<{ content: string }>(
+    res,
+    'Gagal mengunduh isi file.'
+  );
+  return data.content;
 }

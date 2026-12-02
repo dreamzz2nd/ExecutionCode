@@ -1,4 +1,6 @@
 <script lang="ts">
+  import momoImg from '../../assets/momo.png';
+
   interface Props {
     title: string;
     explanation: string;
@@ -26,9 +28,13 @@
     <!-- Maskot & Balon Penjelasan -->
     <div class="flex items-center gap-4 w-full sm:w-auto">
       <div 
-        class="w-14 h-14 rounded-2xl bg-[#58cc02] border-b-4 border-[#58a700] flex items-center justify-center text-3xl shadow-xs shrink-0 select-none transform transition-transform hover:scale-105 active:scale-95"
+        class="w-14 h-14 rounded-2xl bg-amber-50 border-2 border-amber-300 border-b-4 flex items-center justify-center shadow-xs shrink-0 select-none transform transition-transform hover:scale-105 active:scale-95 p-1"
       >
-        {isFinished ? '🎉' : '🦉'}
+        {#if isFinished}
+          <span class="text-3xl">🎉</span>
+        {:else}
+          <img src={momoImg} alt="Momo" class="w-11 h-11 object-contain mix-blend-multiply" />
+        {/if}
       </div>
       <div class="bg-gray-100 border-2 border-gray-200 rounded-2xl px-4 py-2.5 max-w-xl flex-1">
         <p class="text-xs font-black uppercase text-gray-400">{title}</p>

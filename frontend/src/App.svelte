@@ -4,9 +4,7 @@
   import LearnHome from './lib/components/LearnHome.svelte';
   import Header from './lib/components/Header.svelte';
   import CodeViewer from './lib/components/CodeViewer.svelte';
-  import MemoryRack from './lib/components/MemoryRack.svelte';
-  import OutputConsole from './lib/components/OutputConsole.svelte';
-  import QuizCard from './lib/components/QuizCard.svelte';
+  import OneCompilerConsole from './lib/components/OneCompilerConsole.svelte';
   import BottomBar from './lib/components/BottomBar.svelte';
   import GithubModal from './lib/components/GithubModal.svelte';
 
@@ -14,15 +12,39 @@
   import { buildUniversalTrace } from './lib/engine';
   import { sound } from './lib/audio';
   import { fetchGithubAuthStatus, getGithubLoginUrl, type GithubUser } from './lib/github';
-  import type { ExecutionStep, QuizChallenge } from './lib/types';
+  import {
+    detectLanguageFromFileName,
+    getLanguageById,
+    type LanguageId
+  } from './lib/languages';
+  import type { ExecutionStep, WorkspaceNode } from './lib/types';
 
   // State Utama Aplikasi (Svelte 5 Runes)
   let activeRepoLabel = $state('Pilih Repo GitHub');
   let fileName = $state('checkoutController.js');
   let fileBadge = $state('JavaScript');
   let rawCode = $state(SAMPLE_CODES.js.code);
-  let rawCodeInput = $state(SAMPLE_CODES.js.code);
-  let isEditing = $state(false);
+
+  let workspaceNodes = $state<WorkspaceNode[]>([
+    {
+      id: 'file:checkoutController.js',
+      name: 'checkoutController.js',
+      path: 'checkoutController.js',
+      type: 'file',
+      parentId: null,
+      content: SAMPLE_CODES.js.code
+    }
+  ]);
+  let openTabIds = $state<string[]>(['file:checkoutController.js']);
+  let recentFileIds = $state<string[]>(['file:checkoutController.js']);
+  let activeFileId = $state<string | null>('file:checkoutController.js');
+  let selectedLanguageId = $state<LanguageId>('javascript');
+  let consoleAutoRunSignal = $state(0);
+  let isConsoleOpen = $state(true);
+
+  let activeLanguage = $derived.by(
+    () => (fileName ? detectLanguageFromFileName(fileName) : null) ?? getLanguageById(selectedLanguageId)
+  );
 
   let rawLines = $derived(rawCode.split('\n'));
   let executionTrace: ExecutionStep[] = $state([]);
@@ -32,9 +54,7 @@
   let activeView = $state<'landing' | 'home' | 'lesson'>('landing');
   let activeSampleKey = $state<'js' | 'php' | 'python' | null>('js');
 
-  // Gamifikasi
-  let quizMode = $state(true);
-  let activeChallenge: QuizChallenge | null = $state(null);
+  // Gamifikasi (digunakan di Peta Belajar)
   let xp = $state(120);
   let hearts = $state(5);
   let streak = $state(5);
@@ -60,35 +80,8 @@
     activeStepData ? activeStepData.lineIndex : -1
   );
 
-  let currentMemory = $derived(
-    activeStepData ? activeStepData.memory : {}
-  );
-
-  let currentLogs = $derived(
-    activeStepData ? activeStepData.logs : []
-  );
-
-  let currentConditionExpr = $derived(
-    activeStepData && activeStepData.type === 'condition'
-      ? activeStepData.conditionExpr
-      : undefined
-  );
-
-  let currentConditionResult = $derived(
-    activeStepData && activeStepData.type === 'condition'
-      ? activeStepData.conditionResult
-      : undefined
-  );
-
-  let lastChangedVar = $derived(
-    activeStepData && activeStepData.type === 'assign'
-      ? activeStepData.changedVar
-      : undefined
-  );
-
   let explanationTitle = $derived.by(() => {
     if (isFinished) return 'SELESAI DIEKSEKUSI!';
-    if (activeChallenge) return 'KUIS TANTANGAN!';
     if (!activeStepData) return 'SIAP MEMBEDAH KODE!';
     if (activeStepData.type === 'assign') return 'OPERASI VARIABEL';
     if (activeStepData.type === 'condition') return 'PERCABANGAN IF';
@@ -98,24 +91,248 @@
 
   let explanationText = $derived.by(() => {
     if (isFinished) return 'Keren banget! Semua baris kode telah berhasil diproses sampai akhir! 🏆';
-    if (activeChallenge) return 'Jawab kuis di atas dulu untuk melanjutkan eksekusi kode!';
     if (!activeStepData) return 'Klik tombol hijau di kanan untuk melihat bagaimana kodinganmu dieksekusi baris demi baris!';
     return activeStepData.explanation;
   });
 
+  function pushTabHistory(fileId: string) {
+    if (!openTabIds.includes(fileId)) {
+      openTabIds = [...openTabIds, fileId];
+    }
+    recentFileIds = [fileId, ...recentFileIds.filter((id) => id !== fileId)].slice(0, 20);
+  }
+
+  function ensureFolderChain(segments: string[]): string | null {
+    let parentId: string | null = null;
+    let builtPath = '';
+    const nextNodes = [...workspaceNodes];
+
+    for (const seg of segments) {
+      builtPath = builtPath ? `${builtPath}/${seg}` : seg;
+      const folderId = `folder:${builtPath}`;
+      const existing = nextNodes.find((n) => n.id === folderId);
+      if (existing) {
+        existing.isExpanded = true;
+      } else {
+        nextNodes.push({
+          id: folderId,
+          name: seg,
+          path: builtPath,
+          type: 'folder',
+          parentId,
+          isExpanded: true
+        });
+      }
+      parentId = folderId;
+    }
+
+    workspaceNodes = nextNodes;
+    return parentId;
+  }
+
+  function upsertWorkspaceFile(rawPath: string, code: string) {
+    const cleanPath = rawPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || 'untitled.js';
+    const parts = cleanPath.split('/').filter(Boolean);
+    const name = parts[parts.length - 1] || 'untitled.js';
+    const folderSegments = parts.slice(0, -1);
+    const parentId = ensureFolderChain(folderSegments);
+    const normalizedPath = parts.join('/');
+    const fileId = `file:${normalizedPath}`;
+
+    const existing = workspaceNodes.find((n) => n.id === fileId);
+    if (existing) {
+      workspaceNodes = workspaceNodes.map((n) =>
+        n.id === fileId ? { ...n, content: code } : n
+      );
+    } else {
+      workspaceNodes = [
+        ...workspaceNodes,
+        {
+          id: fileId,
+          name,
+          path: normalizedPath,
+          type: 'file',
+          parentId,
+          content: code
+        }
+      ];
+    }
+
+    activeFileId = fileId;
+    const detected = detectLanguageFromFileName(normalizedPath);
+    if (detected) {
+      selectedLanguageId = detected.id;
+    }
+    pushTabHistory(fileId);
+  }
+
   // Inisialisasi Kode
   function initCode(codeText: string, name?: string, badge?: string) {
+    const targetName = name || fileName || 'untitled.js';
     rawCode = codeText;
-    rawCodeInput = codeText;
-    if (name) fileName = name;
+    fileName = targetName;
     if (badge) fileBadge = badge;
+    upsertWorkspaceFile(targetName, codeText);
     executionTrace = buildUniversalTrace(codeText.split('\n'));
+    consoleAutoRunSignal += 1;
     resetVisualizer();
   }
 
   function resetVisualizer() {
     currentStep = -1;
-    activeChallenge = null;
+    isFinished = false;
+  }
+
+  function handleSelectWorkspaceFile(fileId: string) {
+    const node = workspaceNodes.find((n) => n.id === fileId && n.type === 'file');
+    if (!node) return;
+    activeFileId = fileId;
+    pushTabHistory(fileId);
+    fileName = node.path;
+    rawCode = node.content ?? '';
+    const detected = detectLanguageFromFileName(node.name);
+    if (detected) {
+      selectedLanguageId = detected.id;
+    }
+    consoleAutoRunSignal += 1;
+    activeSampleKey = null;
+    resetVisualizer();
+  }
+
+  function handleSelectLanguage(langId: LanguageId) {
+    const lang = getLanguageById(langId);
+    selectedLanguageId = lang.id;
+    const targetFileId = `file:${lang.defaultFileName}`;
+    const existing = workspaceNodes.find((n) => n.id === targetFileId && n.type === 'file');
+
+    if (existing) {
+      handleSelectWorkspaceFile(targetFileId);
+    } else {
+      activeSampleKey = null;
+      initCode(lang.starterCode, lang.defaultFileName, lang.label);
+    }
+
+    if (lang.requiresThirdParty && lang.thirdPartyAlert) {
+      queueMicrotask(() => window.alert(lang.thirdPartyAlert!));
+    }
+    isConsoleOpen = true;
+  }
+
+  function handleCloseWorkspaceTab(fileId: string) {
+    const idx = openTabIds.indexOf(fileId);
+    const remaining = openTabIds.filter((id) => id !== fileId);
+    openTabIds = remaining;
+
+    if (activeFileId !== fileId) return;
+
+    if (remaining.length === 0) {
+      activeFileId = null;
+      fileName = '';
+      rawCode = '';
+      resetVisualizer();
+      return;
+    }
+
+    const fallbackId = remaining[Math.min(idx, remaining.length - 1)];
+    handleSelectWorkspaceFile(fallbackId);
+  }
+
+  function handleToggleWorkspaceFolder(folderId: string) {
+    workspaceNodes = workspaceNodes.map((n) =>
+      n.id === folderId && n.type === 'folder'
+        ? { ...n, isExpanded: !n.isExpanded }
+        : n
+    );
+  }
+
+  function createWorkspaceEntry(
+    rawInput: string,
+    parentId: string | null,
+    targetType: 'file' | 'folder'
+  ): string | null {
+    const segments = rawInput
+      .replace(/\\/g, '/')
+      .split('/')
+      .map((s) => s.trim())
+      .filter((s) => s && s !== '.' && s !== '..');
+
+    if (segments.length === 0) {
+      return targetType === 'file' ? 'Nama file tidak valid' : 'Nama folder tidak valid';
+    }
+
+    const parentNode = parentId ? workspaceNodes.find((n) => n.id === parentId && n.type === 'folder') : null;
+    const baseSegments = parentNode ? parentNode.path.split('/').filter(Boolean) : [];
+    const fullSegments = [...baseSegments, ...segments];
+    const fullPath = fullSegments.join('/');
+
+    if (targetType === 'folder') {
+      const folderId = `folder:${fullPath}`;
+      if (workspaceNodes.some((n) => n.id === folderId)) {
+        return 'Folder sudah ada';
+      }
+      ensureFolderChain(fullSegments);
+      return null;
+    }
+
+    const fileId = `file:${fullPath}`;
+    if (workspaceNodes.some((n) => n.id === fileId)) {
+      return 'File dengan nama tersebut sudah ada';
+    }
+    upsertWorkspaceFile(fullPath, '');
+    fileName = fullPath;
+    rawCode = '';
+    activeSampleKey = null;
+    resetVisualizer();
+    return null;
+  }
+
+  function handleDeleteWorkspaceNode(nodeId: string) {
+    const toRemove = new Set<string>([nodeId]);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const n of workspaceNodes) {
+        if (n.parentId && toRemove.has(n.parentId) && !toRemove.has(n.id)) {
+          toRemove.add(n.id);
+          added = true;
+        }
+      }
+    }
+
+    workspaceNodes = workspaceNodes.filter((n) => !toRemove.has(n.id));
+    openTabIds = openTabIds.filter((id) => !toRemove.has(id));
+    recentFileIds = recentFileIds.filter((id) => !toRemove.has(id));
+
+    if (activeFileId && toRemove.has(activeFileId)) {
+      if (openTabIds.length > 0) {
+        handleSelectWorkspaceFile(openTabIds[0]);
+      } else {
+        activeFileId = null;
+        fileName = '';
+        rawCode = '';
+        resetVisualizer();
+      }
+    }
+  }
+
+  async function handleOpenLocalFiles(files: FileList) {
+    for (const file of Array.from(files)) {
+      const content = await file.text();
+      initCode(content, file.name, 'File Lokal');
+    }
+  }
+
+  function handleUpdateWorkspaceCode(newCode: string) {
+    rawCode = newCode;
+    if (activeFileId) {
+      workspaceNodes = workspaceNodes.map((n) =>
+        n.id === activeFileId ? { ...n, content: newCode } : n
+      );
+    }
+    const nextTrace = buildUniversalTrace(newCode.split('\n'));
+    if (currentStep >= nextTrace.length) {
+      currentStep = nextTrace.length - 1;
+    }
     isFinished = false;
   }
 
@@ -141,26 +358,13 @@
 
   // Navigasi Step
   function handleNextStep() {
-    if (activeChallenge) return;
-
     if (isFinished) {
       resetVisualizer();
       return;
     }
 
     if (currentStep < executionTrace.length - 1) {
-      const nextStepIndex = currentStep + 1;
-      const stepData = executionTrace[nextStepIndex];
-
-      // Jika Mode Tantangan ON dan baris berikutnya mengubah variabel angka, buat kuis
-      if (quizMode && stepData.type === 'assign' && typeof stepData.newValue === 'number') {
-        currentStep = nextStepIndex;
-        sound.playStep();
-        triggerQuiz(stepData);
-        return;
-      }
-
-      currentStep = nextStepIndex;
+      currentStep = currentStep + 1;
       sound.playStep();
     } else {
       isFinished = true;
@@ -175,60 +379,12 @@
 
   function handlePrevStep() {
     if (currentStep > 0) {
-      activeChallenge = null;
       isFinished = false;
       currentStep--;
       sound.playStep();
     } else {
       resetVisualizer();
     }
-  }
-
-  function triggerQuiz(stepData: ExecutionStep) {
-    const correct = stepData.newValue as number;
-    const options = Array.from(
-      new Set([
-        correct,
-        correct + 5000,
-        Math.max(0, correct - 5000),
-        correct * 2 + 10
-      ])
-    ).slice(0, 4);
-
-    // Shuffle
-    options.sort(() => Math.random() - 0.5);
-
-    activeChallenge = {
-      stepData,
-      question: `Perhatikan baris ${stepData.lineIndex + 1}! Berapa nilai '${stepData.changedVar}' setelah baris ini jalan?`,
-      options,
-      correctAnswer: correct
-    };
-  }
-
-  function handleAnswerQuiz(chosenOption: number | string) {
-    if (!activeChallenge) return;
-
-    if (chosenOption === activeChallenge.correctAnswer) {
-      sound.playSuccess();
-      xp += 15;
-      correctQuizzes += 1;
-      activeChallenge = null;
-    } else {
-      sound.playError();
-      if (hearts > 1) {
-        hearts--;
-      } else {
-        hearts = 5; // Reset nyawa
-        alert('❤️ Nyawa habis! Tapi jangan menyerah, nyawa sudah diisi ulang kembali.');
-      }
-    }
-  }
-
-  function handleApplyEditedCode(code: string) {
-    isEditing = false;
-    activeSampleKey = null;
-    initCode(code, 'custom_script.js', 'Kustom');
   }
 
   function handleFileFromGithub(fullName: string, filePath: string, code: string) {
@@ -316,58 +472,48 @@
   <div class="min-h-screen flex flex-col justify-between bg-[#ffffff] text-[#3c3c3c]">
     <!-- Header Bar -->
     <Header 
-      {activeRepoLabel}
-      {githubUser}
       {currentStep}
       totalSteps={executionTrace.length}
-      {streak}
-      {hearts}
-      {xp}
       onBackHome={() => (activeView = 'home')}
-      onOpenGithub={() => {
-        githubAuthError = '';
-        isGithubModalOpen = true;
-      }}
       onReset={resetVisualizer}
     />
 
-    <!-- Main Grid Content -->
-    <main class="max-w-6xl w-full mx-auto px-6 py-6 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      <!-- Kolom Kiri: Code Viewer -->
-      <CodeViewer 
-        {fileName}
-        {fileBadge}
-        {rawLines}
-        {currentLineIndex}
-        {quizMode}
-        bind:isEditing
-        bind:rawCodeInput
-        onToggleQuizMode={() => quizMode = !quizMode}
-        onToggleEditMode={() => isEditing = !isEditing}
-        onApplyEditedCode={handleApplyEditedCode}
-        onLoadSample={(key) => handleLoadSample(key)}
-      />
+    <!-- Main Content: Editor Kiri (Diperbesar) + Console Kanan (Bisa Ditutup) -->
+    <main class="max-w-[1600px] w-full mx-auto px-3 sm:px-5 py-3 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+      <div class="{isConsoleOpen ? 'lg:col-span-8' : 'lg:col-span-12'} flex flex-col min-w-0">
+        <CodeViewer 
+          nodes={workspaceNodes}
+          {openTabIds}
+          {recentFileIds}
+          {activeFileId}
+          {rawLines}
+          {currentLineIndex}
+          {selectedLanguageId}
+          {isConsoleOpen}
+          onToggleConsole={() => (isConsoleOpen = !isConsoleOpen)}
+          onSelectLanguage={handleSelectLanguage}
+          onSelectFile={handleSelectWorkspaceFile}
+          onCloseTab={handleCloseWorkspaceTab}
+          onToggleFolder={handleToggleWorkspaceFolder}
+          onCreateFile={(name, parentId) => createWorkspaceEntry(name, parentId, 'file')}
+          onCreateFolder={(name, parentId) => createWorkspaceEntry(name, parentId, 'folder')}
+          onDeleteNode={handleDeleteWorkspaceNode}
+          onOpenLocalFiles={handleOpenLocalFiles}
+          onUpdateCode={handleUpdateWorkspaceCode}
+        />
+      </div>
 
-      <!-- Kolom Kanan: RAM Memori, Kuis, & Output Console -->
-      <section class="lg:col-span-5 flex flex-col gap-5">
-        {#if activeChallenge}
-          <QuizCard 
-            challenge={activeChallenge}
-            onAnswer={handleAnswerQuiz}
+      {#if isConsoleOpen}
+        <div class="lg:col-span-4 flex flex-col min-w-0">
+          <OneCompilerConsole
+            {fileName}
+            code={rawCode}
+            language={activeLanguage}
+            autoRunSignal={consoleAutoRunSignal}
+            onClose={() => (isConsoleOpen = false)}
           />
-        {/if}
-
-        <MemoryRack 
-          memory={currentMemory}
-          {lastChangedVar}
-        />
-
-        <OutputConsole 
-          conditionExpr={currentConditionExpr}
-          conditionResult={currentConditionResult}
-          logs={currentLogs}
-        />
-      </section>
+        </div>
+      {/if}
     </main>
 
     <!-- Bottom Navigation Action Bar -->
@@ -375,7 +521,7 @@
       title={explanationTitle}
       explanation={explanationText}
       canGoPrev={currentStep >= 0}
-      canGoNext={!activeChallenge}
+      canGoNext={true}
       {isFinished}
       onPrev={handlePrevStep}
       onNext={handleNextStep}

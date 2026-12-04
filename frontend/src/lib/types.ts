@@ -47,3 +47,13 @@ export interface UserStats {
   hearts: number;
   streak: number;
 }
+
+export interface WorkspaceNode {
+  id: string;
+  name: string;
+  path: string;
+  type: 'file' | 'folder';
+  parentId: string | null;
+  content?: string;
+  isExpanded?: boolean;
+}

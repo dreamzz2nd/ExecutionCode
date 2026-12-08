@@ -126,6 +126,9 @@ func main() {
 	// 5. Gemini AI Code & Repo Flow Analyzer
 	registerGeminiRoutes(mux)
 
+	// 6. Admin Role & Dashboard Diagnostics
+	registerAdminRoutes(mux)
+
 	server := &http.Server{
 		Addr:         ":" + port,
 		Handler:      mux,

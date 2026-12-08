@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -45,13 +46,172 @@ type aiFunctionItem struct {
 	RunsWith string `json:"runs_with,omitempty"`
 }
 
+type aiUsageSnapshot struct {
+	InputTokens  int `json:"input_tokens"`
+	OutputTokens int `json:"output_tokens"`
+	TotalTokens  int `json:"total_tokens"`
+}
+
 type aiAnalysisResult struct {
-	ProjectSummary string           `json:"project_summary"`
-	EntryPoints    []string         `json:"entry_points"`
-	ExecutionFlow  []aiFlowStep     `json:"execution_flow"`
-	Functions      []aiFunctionItem `json:"functions"`
-	ParallelNotes  string           `json:"parallel_notes"`
-	Model          string           `json:"model"`
+	ProjectSummary string            `json:"project_summary"`
+	EntryPoints    []string          `json:"entry_points"`
+	ExecutionFlow  []aiFlowStep      `json:"execution_flow"`
+	Functions      []aiFunctionItem  `json:"functions"`
+	ParallelNotes  string            `json:"parallel_notes"`
+	Model          string            `json:"model"`
+	Usage          *aiUsageSnapshot  `json:"usage,omitempty"`
+}
+
+type aiMetricEvent struct {
+	Timestamp    int64  `json:"timestamp"`
+	Model        string `json:"model"`
+	InputTokens  int    `json:"input_tokens"`
+	OutputTokens int    `json:"output_tokens"`
+	Status       int    `json:"status"`
+	Success      bool   `json:"success"`
+}
+
+type aiMetricsSnapshot struct {
+	Tier              string          `json:"tier"`
+	Model             string          `json:"model"`
+	TotalInputTokens  int             `json:"total_input_tokens"`
+	TotalOutputTokens int             `json:"total_output_tokens"`
+	TotalRequests     int             `json:"total_requests"`
+	SuccessRequests   int             `json:"success_requests"`
+	Error503Count     int             `json:"error_503_count"`
+	ErrorOtherCount   int             `json:"error_other_count"`
+	CurrentRPM        int             `json:"current_rpm"`
+	PeakRPM           int             `json:"peak_rpm"`
+	LimitRPM          int             `json:"limit_rpm"`
+	CurrentTPM        int             `json:"current_tpm"`
+	PeakTPM           int             `json:"peak_tpm"`
+	LimitTPM          int             `json:"limit_tpm"`
+	CurrentRPD        int             `json:"current_rpd"`
+	PeakRPD           int             `json:"peak_rpd"`
+	LimitRPD          int             `json:"limit_rpd"`
+	RecentEvents      []aiMetricEvent `json:"recent_events"`
+}
+
+var (
+	aiMetricsMu     sync.Mutex
+	aiMetricEvents  []aiMetricEvent
+	aiPeakRPM       int
+	aiPeakTPM       int
+	aiPeakRPD       int
+	aiTotalInTok    int
+	aiTotalOutTok   int
+	aiTotalReqs     int
+	aiSuccessReqs   int
+	aiErr503Count   int
+	aiErrOtherCount int
+)
+
+func recordGeminiCall(model string, status int, inputTok int, outputTok int, success bool) {
+	now := time.Now()
+	aiMetricsMu.Lock()
+	defer aiMetricsMu.Unlock()
+
+	aiTotalReqs++
+	aiTotalInTok += inputTok
+	aiTotalOutTok += outputTok
+	if success {
+		aiSuccessReqs++
+	} else if status == http.StatusServiceUnavailable {
+		aiErr503Count++
+	} else {
+		aiErrOtherCount++
+	}
+
+	aiMetricEvents = append(aiMetricEvents, aiMetricEvent{
+		Timestamp:    now.UnixMilli(),
+		Model:        model,
+		InputTokens:  inputTok,
+		OutputTokens: outputTok,
+		Status:       status,
+		Success:      success,
+	})
+	if len(aiMetricEvents) > 500 {
+		aiMetricEvents = aiMetricEvents[len(aiMetricEvents)-500:]
+	}
+
+	cutoffMin := now.Add(-1 * time.Minute).UnixMilli()
+	cutoffDay := now.Add(-24 * time.Hour).UnixMilli()
+	rpm := 0
+	tpm := 0
+	rpd := 0
+	for _, ev := range aiMetricEvents {
+		if ev.Timestamp >= cutoffDay {
+			rpd++
+		}
+		if ev.Timestamp >= cutoffMin {
+			rpm++
+			tpm += ev.InputTokens + ev.OutputTokens
+		}
+	}
+	if rpm > aiPeakRPM {
+		aiPeakRPM = rpm
+	}
+	if tpm > aiPeakTPM {
+		aiPeakTPM = tpm
+	}
+	if rpd > aiPeakRPD {
+		aiPeakRPD = rpd
+	}
+}
+
+func getGeminiMetricsSnapshot() aiMetricsSnapshot {
+	now := time.Now()
+	cutoffMin := now.Add(-1 * time.Minute).UnixMilli()
+	cutoffDay := now.Add(-24 * time.Hour).UnixMilli()
+
+	aiMetricsMu.Lock()
+	defer aiMetricsMu.Unlock()
+
+	rpm := 0
+	tpm := 0
+	rpd := 0
+	for _, ev := range aiMetricEvents {
+		if ev.Timestamp >= cutoffDay {
+			rpd++
+		}
+		if ev.Timestamp >= cutoffMin {
+			rpm++
+			tpm += ev.InputTokens + ev.OutputTokens
+		}
+	}
+
+	recentStart := 0
+	if len(aiMetricEvents) > 20 {
+		recentStart = len(aiMetricEvents) - 20
+	}
+	recent := make([]aiMetricEvent, len(aiMetricEvents[recentStart:]))
+	copy(recent, aiMetricEvents[recentStart:])
+
+	model := strings.TrimSpace(os.Getenv("GEMINI_MODEL"))
+	if model == "" {
+		model = defaultGeminiModel
+	}
+
+	return aiMetricsSnapshot{
+		Tier:              "Free tier",
+		Model:             model,
+		TotalInputTokens:  aiTotalInTok,
+		TotalOutputTokens: aiTotalOutTok,
+		TotalRequests:     aiTotalReqs,
+		SuccessRequests:   aiSuccessReqs,
+		Error503Count:     aiErr503Count,
+		ErrorOtherCount:   aiErrOtherCount,
+		CurrentRPM:        rpm,
+		PeakRPM:           aiPeakRPM,
+		LimitRPM:          15,
+		CurrentTPM:        tpm,
+		PeakTPM:           aiPeakTPM,
+		LimitTPM:          250000,
+		CurrentRPD:        rpd,
+		PeakRPD:           aiPeakRPD,
+		LimitRPD:          500,
+		RecentEvents:      recent,
+	}
 }
 
 type geminiPart struct {
@@ -72,13 +232,20 @@ type geminiGenerateRequest struct {
 	GenerationConfig *geminiGenerationConfig `json:"generationConfig,omitempty"`
 }
 
+type geminiUsageMetadata struct {
+	PromptTokenCount     int `json:"promptTokenCount"`
+	CandidatesTokenCount int `json:"candidatesTokenCount"`
+	TotalTokenCount      int `json:"totalTokenCount"`
+}
+
 type geminiGenerateResponse struct {
 	Candidates []struct {
 		Content struct {
 			Parts []geminiPart `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
-	Error *struct {
+	UsageMetadata *geminiUsageMetadata `json:"usageMetadata,omitempty"`
+	Error         *struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	} `json:"error,omitempty"`
@@ -190,8 +357,16 @@ func callGeminiWithFallback(
 		}
 
 		if resp.StatusCode < 400 && gResp.Error == nil {
+			inTok, outTok := 0, 0
+			if gResp.UsageMetadata != nil {
+				inTok = gResp.UsageMetadata.PromptTokenCount
+				outTok = gResp.UsageMetadata.CandidatesTokenCount
+			}
+			recordGeminiCall(model, resp.StatusCode, inTok, outTok, true)
 			return gResp, model, resp.StatusCode, nil
 		}
+
+		recordGeminiCall(model, resp.StatusCode, 0, 0, false)
 
 		errMsg := ""
 		if gResp.Error != nil {
@@ -488,6 +663,13 @@ func handleGeminiAnalyze(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	result.Model = usedModel
+	if gResp.UsageMetadata != nil {
+		result.Usage = &aiUsageSnapshot{
+			InputTokens:  gResp.UsageMetadata.PromptTokenCount,
+			OutputTokens: gResp.UsageMetadata.CandidatesTokenCount,
+			TotalTokens:  gResp.UsageMetadata.TotalTokenCount,
+		}
+	}
 
 	sendJSON(w, http.StatusOK, Response{
 		Success: true,

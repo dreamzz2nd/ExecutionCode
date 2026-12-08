@@ -25,20 +25,25 @@
     loginWithGithubFirebase,
     logoutAllAuth,
     formatFirebaseAuthError,
+    loadAccountWorkspaceFromCloud,
+    saveAccountWorkspaceToCloud,
     type AppAuthUser
   } from './lib/firebase';
   import {
     detectLanguage,
     detectLanguageFromFileName,
     getLanguageById,
+    LANGUAGE_OPTIONS,
     type LanguageId
   } from './lib/languages';
+  import { fetchAdminRoleStatus, type UserRole } from './lib/admin';
   import type { ExCodeProject, ExecutionStep, WorkspaceNode } from './lib/types';
 
   const NAV_STORAGE_KEY = 'excode_nav_state_v1';
-  const PROJECTS_STORAGE_KEY = 'excode_projects_v1';
-  const AI_STORAGE_KEY = 'excode_ai_analysis_v1';
+  const PROJECTS_STORAGE_PREFIX = 'excode_projects_v2:';
+  const AI_STORAGE_PREFIX = 'excode_ai_analysis_v2:';
   const AI_BLOCKS_STORAGE_KEY = 'excode_ai_blocks_v1';
+  const LAST_ACCOUNT_SCOPE_KEY = 'excode_last_account_scope_v1';
 
   interface NavState {
     activeView: 'landing' | 'home' | 'lesson';
@@ -92,22 +97,36 @@
     };
   }
 
-  function loadStoredProjects(): ExCodeProject[] {
+  function getLastAccountScope(): string {
     try {
-      const raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
+      return localStorage.getItem(LAST_ACCOUNT_SCOPE_KEY) || 'guest';
+    } catch {
+      return 'guest';
+    }
+  }
+
+  function resolveAccountScope(user: AppAuthUser | null, ghUser: GithubUser | null): string {
+    if (user?.uid) return `uid:${user.uid}`;
+    if (ghUser?.login) return `gh:${ghUser.login.toLowerCase()}`;
+    return 'guest';
+  }
+
+  function loadStoredProjectsForScope(scope: string): ExCodeProject[] {
+    try {
+      const raw = localStorage.getItem(`${PROJECTS_STORAGE_PREFIX}${scope}`);
       if (raw) {
         const parsed = JSON.parse(raw) as ExCodeProject[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {
       // Abaikan jika localStorage tidak tersedia
     }
-    return [createDefaultProject()];
+    return scope === 'guest' ? [createDefaultProject()] : [];
   }
 
-  function loadStoredAiAnalyses(): Record<string, AiAnalysisResult> {
+  function loadStoredAiAnalysesForScope(scope: string): Record<string, AiAnalysisResult> {
     try {
-      const raw = localStorage.getItem(AI_STORAGE_KEY);
+      const raw = localStorage.getItem(`${AI_STORAGE_PREFIX}${scope}`);
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, AiAnalysisResult>;
         if (parsed && typeof parsed === 'object') return parsed;
@@ -131,31 +150,33 @@
     return {};
   }
 
+  const initialScope = getLastAccountScope();
   const initialNav = loadNavState();
-  const initialProjects = loadStoredProjects();
+  const initialProjects = loadStoredProjectsForScope(initialScope);
   const initialActiveProjectId =
     initialNav.activeProjectId && initialProjects.some((p) => p.id === initialNav.activeProjectId && !p.trashed)
       ? initialNav.activeProjectId
       : (initialProjects.find((p) => !p.trashed)?.id ?? initialProjects[0]?.id ?? null);
   const initialActiveProject =
-    initialProjects.find((p) => p.id === initialActiveProjectId) ?? initialProjects[0] ?? createDefaultProject();
+    initialProjects.find((p) => p.id === initialActiveProjectId) ?? initialProjects[0] ?? null;
   const initialActiveFile =
-    initialActiveProject.nodes.find((n) => n.id === initialActiveProject.activeFileId && n.type === 'file') ??
-    initialActiveProject.nodes.find((n) => n.type === 'file') ??
+    initialActiveProject?.nodes.find((n) => n.id === initialActiveProject.activeFileId && n.type === 'file') ??
+    initialActiveProject?.nodes.find((n) => n.type === 'file') ??
     null;
   const initialDetectedLang = initialActiveFile ? detectLanguageFromFileName(initialActiveFile.name) : null;
 
   // State Utama Aplikasi (Svelte 5 Runes)
+  let currentAccountScope = $state<string>(initialScope);
   let projects = $state<ExCodeProject[]>(initialProjects);
   let activeProjectId = $state<string | null>(initialActiveProjectId);
-  let activeRepoLabel = $state(initialActiveProject.repoFullName || initialActiveProject.name || 'Pilih Repo GitHub');
+  let activeRepoLabel = $state(initialActiveProject?.repoFullName || initialActiveProject?.name || 'Pilih Repo GitHub');
   let fileName = $state(initialActiveFile?.name ?? '');
   let fileBadge = $state(initialDetectedLang?.label || (initialActiveFile ? 'JavaScript' : 'Proyek Kosong'));
   let rawCode = $state(initialActiveFile?.content ?? '');
 
-  let workspaceNodes = $state<WorkspaceNode[]>(initialActiveProject.nodes);
+  let workspaceNodes = $state<WorkspaceNode[]>(initialActiveProject?.nodes ?? []);
   let openTabIds = $state<string[]>(
-    initialActiveProject.openTabIds.length > 0
+    initialActiveProject && initialActiveProject.openTabIds.length > 0
       ? initialActiveProject.openTabIds
       : initialActiveFile
         ? [initialActiveFile.id]
@@ -171,7 +192,7 @@
   let consolePanelTab = $state<'terminal' | 'ai'>(initialNav.consolePanelTab ?? 'terminal');
   let consoleWidth = $state(370);
   let isResizingConsole = $state(false);
-  let aiAnalysisByProject = $state<Record<string, AiAnalysisResult>>(loadStoredAiAnalyses());
+  let aiAnalysisByProject = $state<Record<string, AiAnalysisResult>>(loadStoredAiAnalysesForScope(initialScope));
   let aiBlockCache = $state<Record<string, Record<number, string>>>(loadStoredAiBlockCache());
   const inFlightAiBlocks = new Set<string>();
   let isExplainingBlocks = $state(false);
@@ -198,8 +219,12 @@
   let currentStep = $state(-1);
 
   // Tampilan Awal: Landing (belum login) -> Dashboard Sidebar (Belajar / Bedah Kode / Import Repo) -> Editor
-  let activeView = $state<'landing' | 'home' | 'lesson'>(initialNav.activeView);
-  let homeTab = $state<HomeTab>(initialNav.homeTab);
+  let activeView = $state<'landing' | 'home' | 'lesson'>(
+    initialNav.activeView === 'lesson' && !initialActiveProject ? 'home' : initialNav.activeView
+  );
+  let homeTab = $state<HomeTab>(
+    initialNav.activeView === 'lesson' && !initialActiveProject ? 'workspace' : initialNav.homeTab
+  );
   let activeSampleKey = $state<'js' | 'php' | 'python' | null>('js');
 
   // Gamifikasi (digunakan di Peta Belajar)
@@ -216,6 +241,7 @@
   let appUser: AppAuthUser | null = $state(null);
   let githubUser: GithubUser | null = $state(null);
   let githubAuthError = $state('');
+  let userRole = $state<UserRole>('user');
   let landingAuthLoading: 'google' | 'github' | null = $state(null);
   let landingAuthError = $state('');
 
@@ -584,7 +610,7 @@
     handleImportLocalProject(accepted, rootFolderName || undefined);
   }
 
-  function handleOpenProject(projectId: string) {
+  function handleOpenProject(projectId: string, navigateToEditor = true) {
     const proj = projects.find((p) => p.id === projectId);
     if (!proj) return;
     activeProjectId = proj.id;
@@ -611,7 +637,9 @@
     executionTrace = buildUniversalTrace(rawCode.split('\n'), fileName);
     consoleAutoRunSignal += 1;
     resetVisualizer();
-    activeView = 'lesson';
+    if (navigateToEditor) {
+      activeView = 'lesson';
+    }
   }
 
   function handleCreateProject(rawName: string, langId: LanguageId, withFolder = true) {
@@ -1064,6 +1092,89 @@
     };
   });
 
+  let cloudSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function applyAccountWorkspace(nextScope: string) {
+    currentAccountScope = nextScope;
+    try {
+      localStorage.setItem(LAST_ACCOUNT_SCOPE_KEY, nextScope);
+    } catch {
+      // abaikan
+    }
+    const nextProjects = loadStoredProjectsForScope(nextScope);
+    const nextAi = loadStoredAiAnalysesForScope(nextScope);
+    projects = nextProjects;
+    aiAnalysisByProject = nextAi;
+
+    const firstActive = nextProjects.find((p) => !p.trashed) ?? nextProjects[0] ?? null;
+    if (firstActive) {
+      handleOpenProject(firstActive.id, false);
+    } else {
+      activeProjectId = null;
+      workspaceNodes = [];
+      openTabIds = [];
+      recentFileIds = [];
+      activeFileId = null;
+      fileName = '';
+      rawCode = '';
+      if (activeView === 'lesson') {
+        activeView = 'home';
+        homeTab = 'workspace';
+      }
+    }
+  }
+
+  $effect(() => {
+    const nextScope = resolveAccountScope(appUser, githubUser);
+    if (nextScope !== currentAccountScope) {
+      untrack(() => applyAccountWorkspace(nextScope));
+    }
+
+    const uid = appUser?.uid;
+    if (!uid) return;
+
+    let cancelled = false;
+    void loadAccountWorkspaceFromCloud(uid).then((cloud) => {
+      if (cancelled || !cloud) return;
+      if (resolveAccountScope(appUser, githubUser) !== `uid:${uid}`) return;
+      if (cloud.projects.length > 0) {
+        projects = cloud.projects as ExCodeProject[];
+        if (cloud.aiAnalyses) {
+          aiAnalysisByProject = { ...cloud.aiAnalyses, ...aiAnalysisByProject };
+        }
+        const firstActive = projects.find((p) => !p.trashed) ?? projects[0] ?? null;
+        if (firstActive && !projects.some((p) => p.id === activeProjectId)) {
+          handleOpenProject(firstActive.id, false);
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  $effect(() => {
+    const email = appUser?.email ?? null;
+    const ghLogin = githubUser?.login ?? null;
+    if (!email && !ghLogin) {
+      userRole = 'user';
+      if (homeTab === 'admin') homeTab = 'learn';
+      return;
+    }
+    let cancelled = false;
+    void fetchAdminRoleStatus(email, ghLogin).then((status) => {
+      if (cancelled) return;
+      userRole = status.role;
+      if (userRole !== 'admin' && homeTab === 'admin') {
+        homeTab = 'learn';
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
   $effect(() => {
     executionTrace = buildUniversalTrace(rawLines, fileName);
   });
@@ -1090,16 +1201,27 @@
   });
 
   $effect(() => {
+    const scope = currentAccountScope;
     try {
-      localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
+      localStorage.setItem(`${PROJECTS_STORAGE_PREFIX}${scope}`, JSON.stringify(projects));
     } catch {
       // Abaikan jika melebihi kuota localStorage
+    }
+    const uid = appUser?.uid;
+    if (uid && scope === `uid:${uid}`) {
+      if (cloudSyncTimer) clearTimeout(cloudSyncTimer);
+      const snapshotProjects = projects;
+      const snapshotAi = aiAnalysisByProject;
+      cloudSyncTimer = setTimeout(() => {
+        void saveAccountWorkspaceToCloud(uid, snapshotProjects, snapshotAi);
+      }, 1200);
     }
   });
 
   $effect(() => {
+    const scope = currentAccountScope;
     try {
-      localStorage.setItem(AI_STORAGE_KEY, JSON.stringify(aiAnalysisByProject));
+      localStorage.setItem(`${AI_STORAGE_PREFIX}${scope}`, JSON.stringify(aiAnalysisByProject));
     } catch {
       // Abaikan jika melebihi kuota localStorage
     }
@@ -1154,6 +1276,8 @@
     {appUser}
     {githubUser}
     {githubAuthError}
+    {userRole}
+    supportedLanguageCount={LANGUAGE_OPTIONS.length}
     {xp}
     {hearts}
     {streak}

@@ -7,14 +7,16 @@
   import iconProfile from '../../assets/icons/icon-6-profile.png';
   import ImportRepoPanel from './ImportRepoPanel.svelte';
   import WorkspaceHub from './WorkspaceHub.svelte';
+  import AdminDashboard from './AdminDashboard.svelte';
   import UserAvatar from './UserAvatar.svelte';
   import type { GithubUser, ImportedRepoFile } from '../github';
   import type { AppAuthUser } from '../firebase';
   import type { ExCodeProject } from '../types';
   import type { ValidatedLocalFile } from '../fileValidation';
   import type { LanguageId } from '../languages';
+  import type { UserRole } from '../admin';
 
-  export type HomeTab = 'learn' | 'workspace' | 'repos' | 'leaderboard' | 'quests' | 'profile';
+  export type HomeTab = 'learn' | 'workspace' | 'repos' | 'leaderboard' | 'quests' | 'profile' | 'admin';
 
   interface Props {
     activeTab?: HomeTab;
@@ -24,6 +26,8 @@
     appUser?: AppAuthUser | null;
     githubUser: GithubUser | null;
     githubAuthError?: string;
+    userRole?: UserRole;
+    supportedLanguageCount?: number;
     xp: number;
     hearts: number;
     streak: number;
@@ -59,6 +63,8 @@
     appUser = null,
     githubUser,
     githubAuthError = '',
+    userRole = 'user',
+    supportedLanguageCount = 20,
     xp,
     hearts,
     streak,
@@ -203,6 +209,22 @@
         <img src={iconProfile} alt="" class="w-8 h-8 object-contain shrink-0" />
         <span>Profil</span>
       </button>
+
+      {#if userRole === 'admin'}
+        <button
+          onclick={() => (activeTab = 'admin')}
+          class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'admin'
+            ? 'bg-purple-50 border-purple-300 text-purple-700'
+            : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
+        >
+          <span class="w-8 h-8 rounded-xl bg-purple-100 text-purple-600 flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z" />
+            </svg>
+          </span>
+          <span>Admin</span>
+        </button>
+      {/if}
     </nav>
 
     <!-- Primary Account Card (Google avatar stays Google like Vercel) -->
@@ -260,7 +282,7 @@
 
   <!-- ================= CENTER MAIN CONTENT ================= -->
   <main class="flex-1 min-w-0 px-4 sm:px-8 py-6 flex justify-center">
-    <div class="w-full {activeTab === 'workspace' ? (isImportRepoView ? 'max-w-[760px]' : 'max-w-5xl') : 'max-w-[580px]'}">
+    <div class="w-full {activeTab === 'workspace' ? (isImportRepoView ? 'max-w-[760px]' : 'max-w-5xl') : activeTab === 'admin' ? 'max-w-5xl' : 'max-w-[580px]'}">
       {#if activeTab === 'learn'}
         <!-- Unit Banner Hijau Ala Duolingo (Abu-abu jika belum login) -->
         <div class="{isLoggedIn ? 'bg-[#58cc02] border-b-4 border-[#58a700] text-white' : 'bg-gray-200 border-b-4 border-gray-300 text-gray-500'} rounded-2xl px-6 py-5 flex items-center justify-between gap-4 mb-10 shadow-xs">
@@ -584,9 +606,16 @@
                 borderClass="border-2 {appUser?.provider === 'google' ? 'border-[#1cb0f6]' : githubUser ? 'border-[#58cc02]' : 'border-amber-200'}"
               />
               <div>
-                <h2 class="text-xl font-black text-gray-800">
-                  {primaryAccount ? primaryAccount.name : 'Pembelajar ExCode'}
-                </h2>
+                <div class="flex items-center gap-2">
+                  <h2 class="text-xl font-black text-gray-800">
+                    {primaryAccount ? primaryAccount.name : 'Pembelajar ExCode'}
+                  </h2>
+                  {#if isLoggedIn}
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase {userRole === 'admin' ? 'bg-purple-100 text-purple-700' : 'bg-sky-100 text-[#1899d6]'}">
+                      {userRole}
+                    </span>
+                  {/if}
+                </div>
                 <p class="text-xs font-bold text-gray-400">
                   {primaryAccount ? `${primaryAccount.subLabel} • ` : ''}File aktif: {fileName} ({fileBadge})
                 </p>
@@ -682,12 +711,29 @@
           </div>
           {/if}
         </div>
+      {:else if activeTab === 'admin'}
+        {#if userRole === 'admin'}
+          <AdminDashboard
+            {projects}
+            currentUserName={primaryAccount?.name || 'Admin'}
+            currentUserEmail={appUser?.email || ''}
+            currentGithubLogin={githubUser?.login || ''}
+            {supportedLanguageCount}
+          />
+        {:else}
+          <div class="duo-card p-8 text-center space-y-3 bg-white">
+            <h2 class="text-lg font-black text-rose-600">Akses Ditolak</h2>
+            <p class="text-xs font-bold text-gray-500">
+              Halaman ini hanya dapat diakses oleh akun dengan role <strong>Admin</strong>.
+            </p>
+          </div>
+        {/if}
       {/if}
     </div>
   </main>
 
   <!-- ================= RIGHT SIDEBAR (STATS, GITHUB CARD, DAILY QUESTS) ================= -->
-  {#if activeTab !== 'workspace'}
+  {#if activeTab !== 'workspace' && activeTab !== 'admin'}
   <aside class="hidden lg:flex lg:w-96 shrink-0 flex-col gap-5 py-6 pr-6">
     <!-- Top Gamification Stats Row (hanya tampil saat sudah login) -->
     {#if isLoggedIn}

@@ -1,4 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
+import { getFirestore, doc, getDoc, setDoc } from 'firebase/firestore';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -23,6 +24,7 @@ const firebaseConfig = {
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+const db = getFirestore(app);
 
 const githubConnectorApp =
   getApps().some((a) => a.name === 'github-connector')
@@ -130,5 +132,51 @@ export function formatFirebaseAuthError(err: any): string {
       return 'Email ini sudah dipakai dengan metode login lain (mis. Google). Login dengan Google dulu lalu hubungkan GitHub.';
     default:
       return err?.message || 'Gagal melakukan login. Silakan coba lagi.';
+  }
+}
+
+export async function loadAccountWorkspaceFromCloud(uid: string): Promise<{
+  projects: any[];
+  aiAnalyses?: Record<string, any>;
+} | null> {
+  if (!uid) return null;
+  try {
+    const ref = doc(db, 'excode_workspaces', uid);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    if (Array.isArray(data?.projects)) {
+      return {
+        projects: data.projects,
+        aiAnalyses: data.aiAnalyses && typeof data.aiAnalyses === 'object' ? data.aiAnalyses : undefined
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAccountWorkspaceToCloud(
+  uid: string,
+  projects: any[],
+  aiAnalyses: Record<string, any>
+): Promise<void> {
+  if (!uid) return;
+  try {
+    const ref = doc(db, 'excode_workspaces', uid);
+    // Batasi ukuran payload agar aman di Firestore (< 1MB)
+    const compactProjects = projects.slice(0, 30);
+    await setDoc(
+      ref,
+      {
+        projects: compactProjects,
+        aiAnalyses,
+        updatedAt: Date.now()
+      },
+      { merge: true }
+    );
+  } catch {
+    // Abaikan diam-diam jika Firestore belum diaktifkan atau offline
   }
 }

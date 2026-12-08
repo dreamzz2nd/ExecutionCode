@@ -1,3 +1,5 @@
+import { recordClientAiMetricEvent } from './admin';
+
 export interface AiFlowStep {
   step: number;
   title: string;
@@ -21,6 +23,11 @@ export interface AiAnalysisResult {
   parallel_notes: string;
   model?: string;
   analyzed_fingerprint?: string;
+  usage?: {
+    input_tokens: number;
+    output_tokens: number;
+    total_tokens: number;
+  };
 }
 
 export interface AiAnalyzePayload {
@@ -40,9 +47,26 @@ export async function analyzeCodeWithGemini(payload: AiAnalyzePayload): Promise<
 
   const json = await res.json().catch(() => null);
   if (!res.ok || !json?.success) {
+    recordClientAiMetricEvent({
+      timestamp: Date.now(),
+      model: 'gemini-3.5-flash-lite',
+      input_tokens: 0,
+      output_tokens: 0,
+      status: res.status,
+      success: false
+    });
     throw new Error(json?.message || `Gagal menganalisis kode (HTTP ${res.status})`);
   }
-  return json.data as AiAnalysisResult;
+  const data = json.data as AiAnalysisResult;
+  recordClientAiMetricEvent({
+    timestamp: Date.now(),
+    model: data.model || 'gemini-3.5-flash-lite',
+    input_tokens: data.usage?.input_tokens ?? 0,
+    output_tokens: data.usage?.output_tokens ?? 0,
+    status: 200,
+    success: true
+  });
+  return data;
 }
 
 function normalizeCodeForFingerprint(raw: string): string {

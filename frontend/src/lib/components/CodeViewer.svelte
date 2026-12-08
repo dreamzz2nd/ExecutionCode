@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { WorkspaceNode } from '../types';
+  import TechIcon from './TechIcon.svelte';
   import { getEmmetSuggestion } from '../emmet';
-  import { LANGUAGE_OPTIONS, type LanguageId } from '../languages';
+  import type { LanguageOption } from '../languages';
   import { analyzeCodeDiagnostics, type CodeDiagnostic } from '../diagnostics';
 
   interface Props {
@@ -11,15 +12,16 @@
     activeFileId: string | null;
     rawLines: string[];
     currentLineIndex: number;
-    selectedLanguageId: LanguageId;
+    currentEndLineIndex?: number;
+    detectedLanguage: LanguageOption;
     isConsoleOpen: boolean;
     onToggleConsole: () => void;
-    onSelectLanguage: (langId: LanguageId) => void;
     onSelectFile: (fileId: string) => void;
     onCloseTab: (fileId: string) => void;
     onToggleFolder: (folderId: string) => void;
     onCreateFile: (name: string, parentId: string | null) => string | null;
     onCreateFolder: (name: string, parentId: string | null) => string | null;
+    onRenameNode?: (nodeId: string, newName: string) => string | null;
     onDeleteNode: (nodeId: string) => void;
     onOpenLocalFiles: (files: FileList) => void;
     onUpdateCode: (code: string) => void;
@@ -32,22 +34,23 @@
     activeFileId,
     rawLines,
     currentLineIndex,
-    selectedLanguageId,
+    currentEndLineIndex = -1,
+    detectedLanguage,
     isConsoleOpen,
     onToggleConsole,
-    onSelectLanguage,
     onSelectFile,
     onCloseTab,
     onToggleFolder,
     onCreateFile,
     onCreateFolder,
+    onRenameNode,
     onDeleteNode,
     onOpenLocalFiles,
     onUpdateCode
   }: Props = $props();
 
   let isExplorerOpen = $state(true);
-  let explorerWidth = $state(210);
+  let explorerWidth = $state(185);
   let isResizingExplorer = $state(false);
   let selectedFolderId = $state<string | null>(null);
   let createMode = $state<'file' | 'folder' | null>(null);
@@ -57,9 +60,14 @@
   let scrollTop = $state(0);
   let cursorPos = $state(0);
   let isEmmetDismissed = $state(false);
+  let contextMenu = $state<{ x: number; y: number; node: WorkspaceNode | null } | null>(null);
+  let renamingNodeId = $state<string | null>(null);
+  let renameInput = $state('');
+  let renameError = $state('');
 
   let fileInputEl: HTMLInputElement | undefined = $state();
   let createInputEl: HTMLInputElement | undefined = $state();
+  let renameInputEl: HTMLInputElement | undefined = $state();
   let gutterEl: HTMLDivElement | undefined = $state();
   let textareaEl: HTMLTextAreaElement | undefined = $state();
 
@@ -98,6 +106,24 @@
     scrollTop = targetTop;
     if (gutterEl) gutterEl.scrollTop = targetTop;
   }
+
+  let effectiveEndLine = $derived(
+    currentLineIndex >= 0
+      ? currentEndLineIndex >= currentLineIndex
+        ? currentEndLineIndex
+        : currentLineIndex
+      : -1
+  );
+
+  $effect(() => {
+    if (currentLineIndex >= 0 && textareaEl) {
+      const targetTop = Math.max(0, currentLineIndex * 24 - 60);
+      if (Math.abs(textareaEl.scrollTop - targetTop) > 140) {
+        textareaEl.scrollTop = targetTop;
+        scrollTop = targetTop;
+      }
+    }
+  });
 
   let emmetSuggestion = $derived.by(() => {
     if (!activeFile || isEmmetDismissed || cursorPos < 0) return null;
@@ -162,35 +188,14 @@
     return result;
   });
 
-  function getFileBadge(name: string): { label: string; color: string } {
-    const ext = name.split('.').pop()?.toLowerCase() ?? '';
-    switch (ext) {
-      case 'js':
-      case 'mjs':
-        return { label: 'JS', color: 'bg-amber-100 text-amber-700' };
-      case 'ts':
-        return { label: 'TS', color: 'bg-sky-100 text-sky-700' };
-      case 'py':
-        return { label: 'PY', color: 'bg-emerald-100 text-emerald-700' };
-      case 'php':
-        return { label: 'PHP', color: 'bg-indigo-100 text-indigo-700' };
-      case 'go':
-        return { label: 'GO', color: 'bg-cyan-100 text-cyan-700' };
-      case 'svelte':
-        return { label: 'SV', color: 'bg-orange-100 text-orange-700' };
-      case 'html':
-        return { label: 'HTM', color: 'bg-rose-100 text-rose-700' };
-      case 'css':
-        return { label: 'CSS', color: 'bg-blue-100 text-blue-700' };
-      case 'json':
-        return { label: '{}', color: 'bg-yellow-100 text-yellow-700' };
-      default:
-        return { label: 'TXT', color: 'bg-gray-100 text-gray-600' };
-    }
-  }
-
   function startCreate(mode: 'file' | 'folder') {
     isExplorerOpen = true;
+    if (selectedFolderId) {
+      const folder = nodeById.get(selectedFolderId);
+      if (folder?.type === 'folder' && !folder.isExpanded) {
+        onToggleFolder(folder.id);
+      }
+    }
     createMode = mode;
     createInput = '';
     createError = '';
@@ -235,6 +240,56 @@
 
   function triggerOpenLocalFile() {
     fileInputEl?.click();
+  }
+
+  function openContextMenu(event: MouseEvent, node: WorkspaceNode | null) {
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (node) {
+      selectedFolderId = node.type === 'folder' ? node.id : node.parentId;
+    }
+
+    const menuWidth = 176;
+    const menuHeight = node ? 172 : 96;
+    const x = Math.min(event.clientX, Math.max(8, window.innerWidth - menuWidth - 8));
+    const y = Math.min(event.clientY, Math.max(8, window.innerHeight - menuHeight - 8));
+    contextMenu = { x, y, node };
+  }
+
+  function closeContextMenu() {
+    contextMenu = null;
+  }
+
+  function startRename(node: WorkspaceNode) {
+    renamingNodeId = node.id;
+    renameInput = node.name;
+    renameError = '';
+    closeContextMenu();
+    queueMicrotask(() => {
+      renameInputEl?.focus();
+      renameInputEl?.select();
+    });
+  }
+
+  function cancelRename() {
+    renamingNodeId = null;
+    renameInput = '';
+    renameError = '';
+  }
+
+  function submitRename() {
+    if (!renamingNodeId) return;
+    if (!onRenameNode) {
+      cancelRename();
+      return;
+    }
+    const err = onRenameNode(renamingNodeId, renameInput);
+    if (err) {
+      renameError = err;
+      return;
+    }
+    cancelRename();
   }
 
   function handleFileInputChange(event: Event) {
@@ -345,8 +400,8 @@
   onchange={handleFileInputChange}
 />
 
-<section class="w-full flex flex-col gap-3">
-  <div class="duo-card overflow-hidden bg-white shadow-sm flex flex-col min-h-[560px] h-[calc(100vh-175px)] {isResizingExplorer ? 'select-none' : ''}">
+<section class="w-full h-full min-h-0 flex flex-col">
+  <div class="overflow-hidden bg-white flex flex-col flex-1 min-h-[380px] {isResizingExplorer ? 'select-none' : ''}">
     
     <!-- Bar Atas: Toggle Explorer, Icon Buka File, & History File yang Dibuka -->
     <div class="bg-[#f8fafc] border-b-2 border-[#e5e5e5] px-2.5 py-1.5 flex items-center gap-2">
@@ -384,7 +439,6 @@
         {:else}
           {#each openTabs as tab (tab.id)}
             {@const isActiveTab = tab.id === activeFileId}
-            {@const badge = getFileBadge(tab.name)}
             <div
               class="group flex items-center gap-1.5 px-3 py-1.5 rounded-xl border-2 text-xs transition-all shrink-0 cursor-pointer {isActiveTab
                 ? 'bg-white border-[#84d8ff] border-b-[#1cb0f6] text-[#3c3c3c] font-black shadow-2xs'
@@ -396,9 +450,7 @@
                 onclick={() => onSelectFile(tab.id)}
                 class="flex items-center gap-1.5 cursor-pointer"
               >
-                <span class="text-[10px] font-black px-1.5 py-0.5 rounded-md {badge.color}">
-                  {badge.label}
-                </span>
+                <TechIcon name={tab.name} sizeClass="w-4 h-4" />
                 <span class="max-w-[140px] truncate">{tab.name}</span>
               </button>
               <button
@@ -418,79 +470,8 @@
         {/if}
       </div>
 
-      <!-- Menu Pilih Bahasa Pemrograman + Dropdown Riwayat File -->
+      <!-- Tombol Toggle Console -->
       <div class="flex items-center gap-1.5 shrink-0 pl-1.5 border-l border-gray-200">
-        <select
-          value={selectedLanguageId}
-          onchange={(e) => onSelectLanguage((e.currentTarget as HTMLSelectElement).value as LanguageId)}
-          class="bg-white border-2 border-[#e5e5e5] hover:border-[#84d8ff] focus:border-[#1cb0f6] rounded-xl px-2 py-1 text-xs font-extrabold text-gray-700 focus:outline-none cursor-pointer"
-          title="Pilih Bahasa Pemrograman (otomatis membuat file Testing.<ext>)"
-          aria-label="Pilih Bahasa Pemrograman"
-        >
-          {#each LANGUAGE_OPTIONS as lang (lang.id)}
-            <option value={lang.id}>{lang.label} (.{lang.extension})</option>
-          {/each}
-        </select>
-
-        <div class="relative">
-          <button
-            type="button"
-            onclick={() => (isHistoryOpen = !isHistoryOpen)}
-            class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-extrabold transition-colors cursor-pointer {isHistoryOpen ? 'bg-[#ddf4ff] text-[#1899d6]' : 'text-gray-500 hover:bg-gray-200/70 hover:text-gray-700'}"
-            title="Riwayat File yang Dibuka"
-          >
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            <span class="hidden sm:inline">Riwayat</span>
-            <span class="bg-gray-200 text-gray-600 text-[10px] font-black px-1.5 py-0.2 rounded-full">
-              {recentFiles.length}
-            </span>
-          </button>
-
-          {#if isHistoryOpen}
-            <div class="absolute right-0 mt-2 w-64 bg-white border-2 border-[#e5e5e5] border-b-4 rounded-2xl shadow-lg z-30 p-2">
-              <div class="flex items-center justify-between px-2 py-1 mb-1 border-b border-gray-100">
-                <span class="text-[11px] font-black uppercase tracking-wider text-gray-400">Riwayat File Dibuka</span>
-                <button
-                  type="button"
-                  onclick={() => (isHistoryOpen = false)}
-                  class="text-xs font-black text-gray-400 hover:text-gray-600 cursor-pointer"
-                >
-                  ✕
-                </button>
-              </div>
-              {#if recentFiles.length === 0}
-                <p class="text-xs text-gray-400 font-bold px-2 py-3 text-center">Belum ada riwayat file</p>
-              {:else}
-                <div class="max-h-56 overflow-y-auto space-y-1">
-                  {#each recentFiles as hist (hist.id)}
-                    {@const badge = getFileBadge(hist.name)}
-                    <button
-                      type="button"
-                      onclick={() => {
-                        onSelectFile(hist.id);
-                        isHistoryOpen = false;
-                      }}
-                      class="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer {hist.id === activeFileId ? 'bg-[#ddf4ff] text-[#1899d6] font-black' : 'hover:bg-gray-100 text-gray-700 font-bold'}"
-                    >
-                      <span class="text-[10px] font-black px-1.5 py-0.5 rounded-md shrink-0 {badge.color}">
-                        {badge.label}
-                      </span>
-                      <div class="min-w-0 flex-1">
-                        <div class="truncate">{hist.name}</div>
-                        {#if hist.path !== hist.name}
-                          <div class="text-[10px] text-gray-400 truncate font-semibold">{hist.path}</div>
-                        {/if}
-                      </div>
-                    </button>
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          {/if}
-        </div>
-
         <button
           type="button"
           onclick={onToggleConsole}
@@ -566,62 +547,70 @@
             </div>
           </div>
 
-          <!-- Form Inline Generate File / Folder -->
-          {#if createMode}
-            <div class="p-2.5 bg-[#f0faff] border-b border-[#bae6fd] space-y-2">
-              <div class="flex items-center justify-between text-[11px] font-extrabold text-[#1899d6]">
-                <span>
-                  {createMode === 'file' ? '📄 Generate File Baru' : '📁 Generate Folder Baru'}
-                </span>
-                <span class="text-[10px] text-sky-600/80 truncate max-w-[110px]" title={selectedFolderPath}>
-                  di {selectedFolderPath}
-                </span>
-              </div>
-              <div class="flex items-center gap-1.5">
+          <!-- Daftar Pohon Folder & File -->
+          {#snippet inlineCreateRow(depth: number)}
+            <div class="py-0.5 pr-1" style="padding-left: {depth * 14 + 8}px">
+              <div class="flex items-center gap-2">
+                {#if createMode === 'folder'}
+                  <svg class="w-4 h-4 text-amber-500 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                    <path d="M2 6a2 2 0 012-2h5l2 2h5a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" />
+                  </svg>
+                {:else}
+                  <svg class="w-4 h-4 text-gray-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M14 2v6h6" />
+                  </svg>
+                {/if}
                 <input
                   bind:this={createInputEl}
                   bind:value={createInput}
                   onkeydown={(e) => {
-                    if (e.key === 'Enter') submitCreate();
-                    if (e.key === 'Escape') cancelCreate();
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      submitCreate();
+                    } else if (e.key === 'Escape') {
+                      cancelCreate();
+                    }
+                  }}
+                  onblur={() => {
+                    if (createInput.trim()) submitCreate();
+                    else cancelCreate();
                   }}
                   type="text"
-                  placeholder={createMode === 'file' ? 'misal: main.js' : 'misal: utils'}
-                  class="flex-1 min-w-0 bg-white border-2 border-[#84d8ff] rounded-xl px-2.5 py-1 text-xs font-bold text-gray-700 focus:outline-none focus:border-[#1cb0f6]"
+                  placeholder={createMode === 'file' ? 'filename.ext' : 'foldername'}
+                  class="flex-1 min-w-0 bg-white border-2 border-[#2563eb] rounded-lg px-2 py-1 text-xs font-bold text-gray-800 placeholder:text-gray-400 focus:outline-none"
                 />
-                <button
-                  type="button"
-                  onclick={submitCreate}
-                  class="duo-btn duo-green px-2.5 py-1 text-[11px]"
-                >
-                  Buat
-                </button>
-                <button
-                  type="button"
-                  onclick={cancelCreate}
-                  class="px-2 py-1 text-xs font-black text-gray-400 hover:text-gray-600 cursor-pointer"
-                  title="Batal"
-                >
-                  ✕
-                </button>
               </div>
               {#if createError}
-                <p class="text-[11px] font-bold text-rose-500">{createError}</p>
+                <p class="text-[10px] font-bold text-rose-500 mt-0.5 pl-6">{createError}</p>
               {/if}
             </div>
-          {/if}
+          {/snippet}
 
-          <!-- Daftar Pohon Folder & File -->
-          <div class="flex-1 overflow-y-auto p-2 space-y-0.5">
-            {#if flattenedTree.length === 0}
+          <div
+            class="flex-1 overflow-y-auto p-2 space-y-0.5"
+            role="tree"
+            tabindex="0"
+            aria-label="Explorer folder dan file"
+            oncontextmenu={(e) => openContextMenu(e, null)}
+          >
+            {#if createMode && (!selectedFolderId || nodeById.get(selectedFolderId)?.type !== 'folder')}
+              {@render inlineCreateRow(0)}
+            {/if}
+
+            {#if flattenedTree.length === 0 && !createMode}
               <div class="text-center py-6 px-3 text-xs text-gray-400 font-bold">
-                Workspace masih kosong. Klik icon <span class="text-sky-600">📄+</span> atau <span class="text-emerald-600">Buka File</span> di atas.
+                Workspace masih kosong. Klik icon <span class="text-sky-600">+ File</span> atau klik kanan untuk membuat file/folder.
               </div>
             {:else}
               {#each flattenedTree as row (row.node.id)}
                 {@const node = row.node}
                 {@const isSelected = node.type === 'file' ? node.id === activeFileId : node.id === selectedFolderId}
+                {@const isRenaming = renamingNodeId === node.id}
                 <div
+                  role="treeitem"
+                  aria-selected={isSelected}
+                  oncontextmenu={(e) => openContextMenu(e, node)}
                   class="group flex items-center justify-between rounded-xl pr-1 transition-colors {isSelected
                     ? node.type === 'file'
                       ? 'bg-[#ddf4ff] text-[#1899d6]'
@@ -629,46 +618,69 @@
                     : 'text-gray-600 hover:bg-gray-100'}"
                   style="padding-left: {row.depth * 14 + 8}px"
                 >
-                  <button
-                    type="button"
-                    onclick={() => {
-                      if (node.type === 'folder') {
-                        selectedFolderId = node.id;
-                        onToggleFolder(node.id);
-                      } else {
-                        selectedFolderId = node.parentId;
-                        onSelectFile(node.id);
-                      }
-                    }}
-                    class="flex-1 min-w-0 flex items-center gap-2 py-1.5 text-left text-xs cursor-pointer"
-                  >
-                    {#if node.type === 'folder'}
-                      <span class="text-[10px] text-gray-400 w-3 text-center">
-                        {node.isExpanded ? '▾' : '▸'}
-                      </span>
-                      <svg class="w-4 h-4 text-amber-500 shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                        <path d="M2 6a2 2 0 012-2h5l2 2h5a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" />
-                      </svg>
-                      <span class="font-extrabold truncate">{node.name}</span>
-                    {:else}
-                      {@const badge = getFileBadge(node.name)}
-                      <span class="text-[9px] font-black px-1.5 py-0.5 rounded-md shrink-0 {badge.color}">
-                        {badge.label}
-                      </span>
-                      <span class="truncate {isSelected ? 'font-black' : 'font-bold'}">{node.name}</span>
-                    {/if}
-                  </button>
+                  {#if isRenaming}
+                    <div class="flex-1 min-w-0 py-1 pr-1 space-y-1">
+                      <input
+                        bind:this={renameInputEl}
+                        bind:value={renameInput}
+                        type="text"
+                        onkeydown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            submitRename();
+                          } else if (e.key === 'Escape') {
+                            cancelRename();
+                          }
+                        }}
+                        onblur={submitRename}
+                        class="w-full bg-white border-2 border-[#1cb0f6] rounded-lg px-2 py-0.5 text-xs font-bold text-gray-800 focus:outline-none"
+                      />
+                      {#if renameError}
+                        <p class="text-[10px] font-bold text-rose-500">{renameError}</p>
+                      {/if}
+                    </div>
+                  {:else}
+                    <button
+                      type="button"
+                      onclick={() => {
+                        if (node.type === 'folder') {
+                          selectedFolderId = node.id;
+                          onToggleFolder(node.id);
+                        } else {
+                          selectedFolderId = node.parentId;
+                          onSelectFile(node.id);
+                        }
+                      }}
+                      class="flex-1 min-w-0 flex items-center gap-2 py-1.5 text-left text-xs cursor-pointer"
+                    >
+                      {#if node.type === 'folder'}
+                        <span class="text-[10px] text-gray-400 w-3 text-center">
+                          {node.isExpanded ? '▾' : '▸'}
+                        </span>
+                        <svg class="w-4 h-4 text-amber-500 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                          <path d="M2 6a2 2 0 012-2h5l2 2h5a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" />
+                        </svg>
+                        <span class="font-extrabold truncate">{node.name}</span>
+                      {:else}
+                        <TechIcon name={node.name} sizeClass="w-4 h-4" />
+                        <span class="truncate {isSelected ? 'font-black' : 'font-bold'}">{node.name}</span>
+                      {/if}
+                    </button>
 
-                  <button
-                    type="button"
-                    onclick={() => onDeleteNode(node.id)}
-                    class="opacity-0 group-hover:opacity-100 w-5 h-5 rounded-md flex items-center justify-center text-gray-400 hover:bg-rose-100 hover:text-rose-600 text-xs transition-all cursor-pointer"
-                    title="Hapus {node.name}"
-                    aria-label="Hapus {node.name}"
-                  >
-                    ×
-                  </button>
+                    <button
+                      type="button"
+                      onclick={() => onDeleteNode(node.id)}
+                      class="opacity-0 group-hover:opacity-100 w-5 h-5 rounded-md flex items-center justify-center text-gray-400 hover:bg-rose-100 hover:text-rose-600 text-xs transition-all cursor-pointer"
+                      title="Hapus {node.name}"
+                      aria-label="Hapus {node.name}"
+                    >
+                      ×
+                    </button>
+                  {/if}
                 </div>
+                {#if createMode && node.type === 'folder' && node.id === selectedFolderId}
+                  {@render inlineCreateRow(row.depth + 1)}
+                {/if}
               {/each}
             {/if}
           </div>
@@ -693,7 +705,7 @@
           <!-- Breadcrumb File Aktif -->
           <div class="px-4 py-1.5 bg-white border-b border-gray-100 flex items-center justify-between gap-3 text-xs">
             <div class="flex items-center gap-1.5 text-gray-400 font-bold truncate">
-              <span>📄</span>
+              <TechIcon name={activeFile.name} sizeClass="w-4 h-4" />
               <span class="truncate text-gray-600 font-extrabold">{activeFile.path}</span>
             </div>
             <div class="flex items-center gap-2 text-[11px] font-bold text-gray-400 shrink-0">
@@ -704,7 +716,9 @@
               {/if}
               {#if currentLineIndex >= 0}
                 <span class="bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-black">
-                  Baris Aktif: {currentLineIndex + 1}
+                  {effectiveEndLine > currentLineIndex
+                    ? `Blok Aktif: ${currentLineIndex + 1}-${effectiveEndLine + 1}`
+                    : `Baris Aktif: ${currentLineIndex + 1}`}
                 </span>
               {/if}
               <span>{rawLines.length} Baris</span>
@@ -718,8 +732,9 @@
               class="w-full px-4 py-1.5 bg-rose-50 hover:bg-rose-100/80 border-b border-rose-200 flex items-center justify-between gap-2 text-left text-xs text-rose-700 transition-colors cursor-pointer"
               title="Klik untuk lompat ke baris error"
             >
-              <span class="font-extrabold truncate">
-                🔴 Baris {diagnostics[0].lineIndex + 1}: {diagnostics[0].message}
+              <span class="font-extrabold truncate inline-flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span>
+                <span class="truncate">Baris {diagnostics[0].lineIndex + 1}: {diagnostics[0].message}</span>
               </span>
               {#if diagnostics.length > 1}
                 <span class="text-[10px] font-black bg-rose-200/80 text-rose-800 px-2 py-0.5 rounded-full shrink-0">
@@ -730,27 +745,28 @@
           {/if}
 
           <!-- Area Penulisan Kode dengan Line Number Gutter -->
-          <div class="flex-1 flex relative overflow-hidden min-h-[420px]">
+          <div class="flex-1 flex relative overflow-hidden min-h-0">
             <!-- Gutter Nomor Baris -->
             <div
               bind:this={gutterEl}
               class="w-12 sm:w-14 bg-[#f8fafc] border-r border-gray-100 py-4 px-2 select-none overflow-hidden text-right code-font text-sm shrink-0"
             >
               {#each rawLines as _, idx}
-                {@const isActive = idx === currentLineIndex}
+                {@const isActiveStart = idx === currentLineIndex}
+                {@const isInBlock = currentLineIndex >= 0 && idx >= currentLineIndex && idx <= effectiveEndLine}
                 {@const lineError = errorByLine.get(idx)}
                 <div
                   title={lineError?.message ?? ''}
                   class="h-6 leading-6 flex items-center justify-end gap-1 px-1 rounded-l-md {lineError
                     ? 'bg-rose-100 text-rose-700 font-black'
-                    : isActive
-                      ? 'text-amber-700 font-black'
+                    : isInBlock
+                      ? 'bg-[#fff4cc]/70 text-amber-800 font-black'
                       : 'text-gray-400 font-semibold'}"
                 >
                   {#if lineError}
                     <span class="text-[9px] text-rose-600">●</span>
-                  {:else if isActive}
-                    <span class="text-[10px]">👉</span>
+                  {:else if isActiveStart}
+                    <span class="text-[10px] text-amber-600">▸</span>
                   {/if}
                   <span>{idx + 1}</span>
                 </div>
@@ -761,8 +777,8 @@
             <div class="relative flex-1 overflow-hidden bg-white">
               {#if currentLineIndex >= 0 && !errorByLine.has(currentLineIndex)}
                 <div
-                  class="pointer-events-none absolute left-0 right-0 h-6 bg-[#fff4cc] border-l-4 border-[#ffc800] transition-transform duration-150"
-                  style="top: {16 + currentLineIndex * 24 - scrollTop}px;"
+                  class="pointer-events-none absolute left-0 right-0 bg-[#fff4cc]/80 border-l-4 border-[#ffc800] rounded-r-md transition-all duration-150"
+                  style="top: {16 + currentLineIndex * 24 - scrollTop}px; height: {(effectiveEndLine - currentLineIndex + 1) * 24}px;"
                 ></div>
               {/if}
 
@@ -803,7 +819,7 @@
                   <div class="flex items-center justify-between gap-2 mb-1.5">
                     <div class="flex items-center gap-1.5">
                       <span class="bg-sky-100 text-[#1899d6] text-[10px] font-black px-2 py-0.5 rounded-full uppercase">
-                        ⚡ {emmetSuggestion.syntaxLabel}
+                        {emmetSuggestion.syntaxLabel}
                       </span>
                       <code class="code-font text-xs font-black text-gray-700">{emmetSuggestion.abbreviation}</code>
                     </div>
@@ -834,8 +850,10 @@
         {:else}
           <!-- Empty State saat tidak ada file terbuka -->
           <div class="flex-1 flex flex-col items-center justify-center p-8 text-center">
-            <div class="w-16 h-16 rounded-2xl bg-sky-50 border-2 border-sky-200 flex items-center justify-center text-3xl mb-3">
-              💻
+            <div class="w-16 h-16 rounded-2xl bg-sky-50 border-2 border-sky-200 flex items-center justify-center text-[#1cb0f6] mb-3">
+              <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 9l-3 3 3 3m8-6l3 3-3 3M14 5l-4 14" />
+              </svg>
             </div>
             <h3 class="text-base font-black text-gray-700">Belum ada file yang dibuka</h3>
             <p class="text-xs font-bold text-gray-400 mt-1 mb-5 max-w-xs">
@@ -864,3 +882,91 @@
 
   </div>
 </section>
+
+<svelte:window
+  onclick={closeContextMenu}
+  onkeydown={(e) => {
+    if (e.key === 'Escape') closeContextMenu();
+  }}
+/>
+
+{#if contextMenu}
+  {@const targetNode = contextMenu.node}
+  <div
+    role="menu"
+    aria-label="Menu aksi file dan folder"
+    tabindex="-1"
+    onclick={(e) => e.stopPropagation()}
+    onkeydown={(e) => {
+      if (e.key === 'Escape') closeContextMenu();
+    }}
+    oncontextmenu={(e) => e.preventDefault()}
+    style="left: {contextMenu.x}px; top: {contextMenu.y}px;"
+    class="fixed z-50 w-44 bg-white rounded-2xl border border-gray-200 shadow-xl py-1.5 text-xs font-bold text-gray-700 select-none"
+  >
+    <button
+      type="button"
+      role="menuitem"
+      onclick={() => {
+        selectedFolderId = targetNode ? (targetNode.type === 'folder' ? targetNode.id : targetNode.parentId) : null;
+        closeContextMenu();
+        startCreate('file');
+      }}
+      class="w-full px-3 py-2 flex items-center gap-2.5 hover:bg-[#f0f9ff] hover:text-[#1899d6] text-left cursor-pointer transition-colors"
+    >
+      <svg class="w-4 h-4 text-gray-500 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
+        <path stroke-linecap="round" stroke-linejoin="round" d="M14 2v6h6M12 18v-6M9 15h6" />
+      </svg>
+      <span>New File</span>
+    </button>
+
+    <button
+      type="button"
+      role="menuitem"
+      onclick={() => {
+        selectedFolderId = targetNode ? (targetNode.type === 'folder' ? targetNode.id : targetNode.parentId) : null;
+        closeContextMenu();
+        startCreate('folder');
+      }}
+      class="w-full px-3 py-2 flex items-center gap-2.5 hover:bg-[#f0f9ff] hover:text-[#1899d6] text-left cursor-pointer transition-colors"
+    >
+      <svg class="w-4 h-4 text-gray-500 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" />
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 11v4M10 13h4" />
+      </svg>
+      <span>New Folder</span>
+    </button>
+
+    {#if targetNode}
+      <div class="my-1 border-t border-gray-100"></div>
+      <button
+        type="button"
+        role="menuitem"
+        onclick={() => startRename(targetNode)}
+        class="w-full px-3 py-2 flex items-center gap-2.5 hover:bg-[#f0f9ff] hover:text-[#1899d6] text-left cursor-pointer transition-colors"
+      >
+        <svg class="w-4 h-4 text-gray-500 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z" />
+        </svg>
+        <span>Rename</span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        onclick={() => {
+          const id = targetNode.id;
+          closeContextMenu();
+          onDeleteNode(id);
+        }}
+        class="w-full px-3 py-2 flex items-center gap-2.5 text-rose-600 hover:bg-rose-50 text-left cursor-pointer transition-colors"
+      >
+        <svg class="w-4 h-4 text-rose-500 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+        </svg>
+        <span>Delete</span>
+      </button>
+    {/if}
+  </div>
+{/if}

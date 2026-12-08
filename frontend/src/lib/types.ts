@@ -4,6 +4,9 @@ export type StepType = 'condition' | 'output' | 'assign' | 'statement';
 
 export interface ExecutionStep {
   lineIndex: number;
+  endLineIndex?: number;
+  blockTitle?: string;
+  blockKind?: 'function' | 'section' | 'query' | 'condition' | 'output' | 'assign' | 'statement';
   type: StepType;
   conditionExpr?: string;
   conditionResult?: boolean;
@@ -56,4 +59,16 @@ export interface WorkspaceNode {
   parentId: string | null;
   content?: string;
   isExpanded?: boolean;
+}
+
+export interface ExCodeProject {
+  id: string;
+  name: string;
+  source: 'local' | 'github';
+  repoFullName?: string;
+  nodes: WorkspaceNode[];
+  openTabIds: string[];
+  activeFileId: string | null;
+  updatedAt: number;
+  trashed?: boolean;
 }

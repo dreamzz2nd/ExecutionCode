@@ -2,19 +2,28 @@
   import momoImg from '../../assets/momo.png';
   import iconBook from '../../assets/icons/icon-1-book.png';
   import iconMedal from '../../assets/icons/icon-2-medal.png';
-  import iconCloud from '../../assets/icons/icon-3-cloud.png';
   import iconChecklist from '../../assets/icons/icon-4-checklist.png';
   import iconMountain from '../../assets/icons/icon-5-mountain.png';
   import iconProfile from '../../assets/icons/icon-6-profile.png';
-  import type { GithubUser } from '../github';
+  import ImportRepoPanel from './ImportRepoPanel.svelte';
+  import WorkspaceHub from './WorkspaceHub.svelte';
+  import UserAvatar from './UserAvatar.svelte';
+  import type { GithubUser, ImportedRepoFile } from '../github';
+  import type { AppAuthUser } from '../firebase';
+  import type { ExCodeProject } from '../types';
+  import type { ValidatedLocalFile } from '../fileValidation';
+  import type { LanguageId } from '../languages';
 
-  type HomeTab = 'learn' | 'leaderboard' | 'quests' | 'profile';
+  export type HomeTab = 'learn' | 'workspace' | 'repos' | 'leaderboard' | 'quests' | 'profile';
 
   interface Props {
+    activeTab?: HomeTab;
     activeRepoLabel: string;
     fileName: string;
     fileBadge: string;
+    appUser?: AppAuthUser | null;
     githubUser: GithubUser | null;
+    githubAuthError?: string;
     xp: number;
     hearts: number;
     streak: number;
@@ -22,17 +31,32 @@
     correctQuizzes: number;
     completedSamples: string[];
     chestClaimed: boolean;
+    projects: ExCodeProject[];
+    activeProjectId: string | null;
     onStartSample: (key: 'js' | 'php' | 'python') => void;
     onOpenVisualizer: () => void;
-    onOpenGithub: () => void;
+    onOpenProject: (projectId: string) => void;
+    onCreateProject: (name: string, langId: LanguageId, withFolder?: boolean) => void;
+    onOpenLocalFiles: (files: FileList) => void;
+    onImportLocalProject?: (files: ValidatedLocalFile[], projectName?: string) => void;
+    onMoveToTrash: (projectId: string) => void;
+    onRestoreProject: (projectId: string) => void;
+    onDeleteForever: (projectId: string) => void;
+    onAuthChange: (user: GithubUser | null) => void;
+    onSelectFile: (repoName: string, filePath: string, code: string) => void;
+    onImportFullRepo: (repoName: string, files: ImportedRepoFile[]) => void;
+    onLogout?: () => void;
     onClaimChest: () => void;
   }
 
   let {
+    activeTab = $bindable<HomeTab>('learn'),
     activeRepoLabel,
     fileName,
     fileBadge,
+    appUser = null,
     githubUser,
+    githubAuthError = '',
     xp,
     hearts,
     streak,
@@ -40,20 +64,67 @@
     correctQuizzes,
     completedSamples,
     chestClaimed,
+    projects,
+    activeProjectId,
     onStartSample,
     onOpenVisualizer,
-    onOpenGithub,
+    onOpenProject,
+    onCreateProject,
+    onOpenLocalFiles,
+    onImportLocalProject,
+    onMoveToTrash,
+    onRestoreProject,
+    onDeleteForever,
+    onAuthChange,
+    onSelectFile,
+    onImportFullRepo,
+    onLogout,
     onClaimChest
   }: Props = $props();
 
-  let activeTab: HomeTab = $state('learn');
+  let isImportRepoView = $state(false);
+
+  function openWorkspaceImportRepo() {
+    isImportRepoView = true;
+    activeTab = 'workspace';
+  }
+
+  $effect(() => {
+    if (activeTab === 'repos') {
+      isImportRepoView = true;
+      activeTab = 'workspace';
+    }
+  });
+
+  const primaryAccount = $derived.by(() => {
+    if (appUser) {
+      return {
+        name: appUser.displayName,
+        subLabel:
+          appUser.provider === 'google'
+            ? appUser.email || 'Akun Google'
+            : githubUser
+              ? `@${githubUser.login}`
+              : 'Akun GitHub',
+        avatar: appUser.photoURL || (appUser.provider === 'github' ? githubUser?.avatar_url : '') || ''
+      };
+    }
+    if (githubUser) {
+      return {
+        name: `@${githubUser.login}`,
+        subLabel: 'Akun GitHub',
+        avatar: githubUser.avatar_url || ''
+      };
+    }
+    return null;
+  });
 
   const leaderboardEntries = $derived.by(() => {
     const base = [
-      { name: 'Raka Pratama', xp: 480, avatar: '🦊', isMe: false },
-      { name: 'Sinta Wijaya', xp: 340, avatar: '🐼', isMe: false },
-      { name: githubUser ? `@${githubUser.login}` : 'Kamu', xp, avatar: '🐱', isMe: true },
-      { name: 'Bima Saputra', xp: 95, avatar: '🐯', isMe: false }
+      { name: 'Raka Pratama', xp: 480, initial: 'R', badgeBg: 'bg-orange-100 text-orange-600', isMe: false },
+      { name: 'Sinta Wijaya', xp: 340, initial: 'S', badgeBg: 'bg-sky-100 text-sky-600', isMe: false },
+      { name: primaryAccount ? primaryAccount.name : 'Kamu', xp, initial: 'K', badgeBg: 'bg-emerald-100 text-emerald-600', isMe: true },
+      { name: 'Bima Saputra', xp: 95, initial: 'B', badgeBg: 'bg-purple-100 text-purple-600', isMe: false }
     ];
     return [...base].sort((a, b) => b.xp - a.xp);
   });
@@ -83,19 +154,16 @@
       </button>
 
       <button
-        onclick={onOpenVisualizer}
-        class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 border-transparent text-gray-500 hover:bg-gray-100"
+        onclick={() => {
+          isImportRepoView = false;
+          activeTab = 'workspace';
+        }}
+        class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'workspace'
+          ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
+          : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
         <img src={iconChecklist} alt="" class="w-8 h-8 object-contain shrink-0" />
         <span>Bedah Kode</span>
-      </button>
-
-      <button
-        onclick={onOpenGithub}
-        class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 border-transparent text-gray-500 hover:bg-gray-100"
-      >
-        <img src={iconCloud} alt="" class="w-8 h-8 object-contain shrink-0" />
-        <span>Import Repo</span>
       </button>
 
       <button
@@ -129,22 +197,31 @@
       </button>
     </nav>
 
+    <!-- Primary Account Card (Google avatar stays Google like Vercel) -->
     <div class="pt-4 border-t-2 border-gray-100 px-2">
       <button
-        onclick={onOpenGithub}
+        onclick={() => {
+          if (primaryAccount) activeTab = 'profile';
+          else openWorkspaceImportRepo();
+        }}
         class="w-full flex items-center gap-3 p-2.5 rounded-xl bg-gray-50 hover:bg-gray-100 border-2 border-gray-200 transition-colors cursor-pointer text-left"
       >
-        {#if githubUser?.avatar_url}
-          <img src={githubUser.avatar_url} alt={githubUser.login} class="w-8 h-8 rounded-full border border-gray-300 shrink-0" />
+        {#if primaryAccount}
+          <UserAvatar
+            src={primaryAccount.avatar}
+            alt={primaryAccount.name}
+            sizeClass="w-8 h-8"
+            borderClass="border border-sky-300"
+          />
           <div class="min-w-0">
-            <p class="text-xs font-black text-gray-800 truncate">@{githubUser.login}</p>
-            <p class="text-[10px] font-bold text-[#58cc02]">GitHub Terhubung</p>
+            <p class="text-xs font-black text-gray-800 truncate">{primaryAccount.name}</p>
+            <p class="text-[10px] font-bold text-gray-500 truncate">{primaryAccount.subLabel}</p>
           </div>
         {:else}
-          <div class="w-8 h-8 rounded-full bg-gray-900 text-white flex items-center justify-center text-xs font-black shrink-0">GH</div>
+          <UserAvatar alt="ExCode" sizeClass="w-8 h-8" borderClass="border border-amber-200" />
           <div class="min-w-0">
-            <p class="text-xs font-black text-gray-700 truncate">Login GitHub</p>
-            <p class="text-[10px] font-bold text-gray-400">Import repo private</p>
+            <p class="text-xs font-black text-gray-700 truncate">Mode Tamu</p>
+            <p class="text-[10px] font-bold text-gray-400">Hubungkan akun</p>
           </div>
         {/if}
       </button>
@@ -158,15 +235,24 @@
       <span class="font-black text-xl text-[#58cc02]">excode</span>
     </div>
     <div class="flex items-center gap-4 text-sm font-black">
-      <span class="text-orange-500">🔥 {streak}</span>
-      <span class="text-sky-500">💎 {xp}</span>
-      <span class="text-red-500">❤️ {hearts}</span>
+      <span class="inline-flex items-center gap-1 text-orange-500">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2.2c.3 2.5-.8 4.4-2.1 5.9C9.8 9.9 9 11.4 9 13.5a3 3 0 0 0 6 0c0-1.1-.4-2.2-1.1-3.1 2.7 1.1 4.6 3.7 4.6 6.8a6.5 6.5 0 1 1-13 0c0-4.2 3.1-7.8 5.2-10.3 1.1-1.3 2.1-2.8 2.8-4.7z"/></svg>
+        {streak}
+      </span>
+      <span class="inline-flex items-center gap-1 text-sky-500">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12l4 6-10 12L2 9l4-6z"/></svg>
+        {xp}
+      </span>
+      <span class="inline-flex items-center gap-1 text-red-500">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+        {hearts}
+      </span>
     </div>
   </div>
 
   <!-- ================= CENTER MAIN CONTENT ================= -->
   <main class="flex-1 min-w-0 px-4 sm:px-8 py-6 flex justify-center">
-    <div class="w-full max-w-[580px]">
+    <div class="w-full {activeTab === 'workspace' ? (isImportRepoView ? 'max-w-[760px]' : 'max-w-5xl') : 'max-w-[580px]'}">
       {#if activeTab === 'learn'}
         <!-- Unit Banner Hijau Ala Duolingo -->
         <div class="bg-[#58cc02] border-b-4 border-[#58a700] text-white rounded-2xl px-6 py-5 flex items-center justify-between gap-4 mb-10 shadow-xs">
@@ -248,30 +334,30 @@
             <span class="mt-2 text-xs font-extrabold text-gray-400">2. Percabangan IF (PHP)</span>
           </div>
 
-          <!-- Baris Node Peti Harta + Maskot Burung Hantu -->
+          <!-- Baris Node Bonus + Maskot Momo -->
           <div class="relative w-full flex items-center justify-center">
             <div class="flex flex-col items-center -translate-x-20 sm:-translate-x-24">
               <button
                 onclick={onClaimChest}
                 disabled={chestClaimed}
-                title={chestClaimed ? 'Bonus XP sudah diklaim!' : 'Klaim Peti Bonus +25 XP'}
-                class="w-[76px] h-[68px] rounded-2xl flex items-center justify-center text-3xl transition-all cursor-pointer {chestClaimed
-                  ? 'bg-gray-100 border-2 border-gray-200 opacity-60 cursor-default'
-                  : 'bg-[#ffc800] hover:bg-[#ffd433] border-b-[6px] border-[#e5a400] active:translate-y-1 active:border-b-0'}"
+                title={chestClaimed ? 'Bonus XP sudah diklaim!' : 'Klaim Bonus +25 XP'}
+                class="w-[76px] h-[68px] rounded-2xl flex items-center justify-center transition-all cursor-pointer {chestClaimed
+                  ? 'bg-gray-100 border-2 border-gray-200 text-gray-400 cursor-default'
+                  : 'bg-[#ffc800] hover:bg-[#ffd433] border-b-[6px] border-[#e5a400] text-white active:translate-y-1 active:border-b-0'}"
               >
-                {chestClaimed ? '📭' : '🧰'}
+                {#if chestClaimed}
+                  <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                {:else}
+                  <svg class="w-8 h-8" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M20 7h-2.18A3 3 0 0 0 12 5.35 3 3 0 0 0 6.18 7H4a2 2 0 0 0-2 2v3h9V9h2v3h9V9a2 2 0 0 0-2-2zM8.5 7A1.5 1.5 0 1 1 10 5.5 1.5 1.5 0 0 1 8.5 7zm7 0A1.5 1.5 0 1 1 17 5.5 1.5 1.5 0 0 1 15.5 7zM3 14v5a2 2 0 0 0 2 2h6v-7H3zm10 0v7h6a2 2 0 0 0 2-2v-5h-8z" />
+                  </svg>
+                {/if}
               </button>
               <span class="mt-1.5 text-[11px] font-black {chestClaimed ? 'text-gray-400' : 'text-amber-600'}">
                 {chestClaimed ? 'Sudah Diklaim' : '+25 XP Bonus'}
               </span>
-            </div>
-
-            <!-- Maskot Momo ExCode -->
-            <div class="absolute right-2 sm:right-10 flex flex-col items-center">
-              <div class="w-28 h-24 rounded-full bg-amber-50/70 border-2 border-amber-200/80 flex items-center justify-center shadow-xs p-2">
-                <img src={momoImg} alt="Momo" class="w-20 h-20 object-contain mix-blend-multiply select-none" />
-              </div>
-              <span class="mt-1.5 text-[11px] font-black text-amber-600 uppercase tracking-wider">Momo 🐾</span>
             </div>
           </div>
 
@@ -291,18 +377,60 @@
             <span class="mt-2 text-xs font-extrabold text-gray-400">3. Logika XP (Python)</span>
           </div>
 
-          <!-- Node 4 (Trophy — Bedah Repo GitHub Sendiri) -->
+          <!-- Node 4 (Import Repo GitHub Sendiri) -->
           <div class="flex flex-col items-center">
             <button
-              onclick={onOpenGithub}
+              onclick={openWorkspaceImportRepo}
               title="Bedah Repo GitHub Sendiri (Public / Private)"
               class="w-[78px] h-[78px] rounded-full bg-[#1cb0f6] hover:bg-[#2fc0ff] border-b-[6px] border-[#1899d6] flex items-center justify-center text-white cursor-pointer active:translate-y-1 active:border-b-0 transition-all shadow-sm"
             >
-              <span class="text-3xl">🏆</span>
+              <svg class="w-9 h-9" fill="currentColor" viewBox="0 0 24 24">
+                <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
+              </svg>
             </button>
             <span class="mt-2 text-xs font-black text-[#1cb0f6]">4. Import Repo GitHub Kamu!</span>
           </div>
         </div>
+      {:else if activeTab === 'workspace'}
+        {#if isImportRepoView}
+          <div class="space-y-4">
+            <button
+              type="button"
+              onclick={() => (isImportRepoView = false)}
+              class="duo-btn duo-outline px-3.5 py-2 text-xs bg-white!"
+            >
+              ← Kembali ke Workspace Bedah Kode
+            </button>
+            <ImportRepoPanel
+              {githubUser}
+              authError={githubAuthError}
+              {onAuthChange}
+              onSelectFile={(repoName, filePath, code) => {
+                isImportRepoView = false;
+                onSelectFile(repoName, filePath, code);
+              }}
+              onImportFullRepo={(repoName, files) => {
+                isImportRepoView = false;
+                onImportFullRepo(repoName, files);
+              }}
+            />
+          </div>
+        {:else}
+          <WorkspaceHub
+            {projects}
+            {activeProjectId}
+            {githubUser}
+            {onOpenProject}
+            {onCreateProject}
+            onOpenImportRepo={() => (isImportRepoView = true)}
+            {onImportFullRepo}
+            {onOpenLocalFiles}
+            {onImportLocalProject}
+            {onMoveToTrash}
+            {onRestoreProject}
+            {onDeleteForever}
+          />
+        {/if}
       {:else if activeTab === 'leaderboard'}
         <div class="duo-card p-6">
           <div class="flex items-center justify-between mb-5">
@@ -310,7 +438,7 @@
               <h2 class="text-2xl font-black text-gray-800">Papan Skor Mingguan</h2>
               <p class="text-xs font-bold text-gray-400">Kumpulkan XP dengan membedah kode dan menjawab kuis!</p>
             </div>
-            <span class="text-3xl">🛡️</span>
+            <img src={iconMedal} alt="" class="w-10 h-10 object-contain" />
           </div>
 
           <div class="space-y-3">
@@ -319,9 +447,16 @@
                 <div class="flex items-center gap-3">
                   <span class="w-7 text-center font-black text-sm {i === 0 ? 'text-amber-500' : 'text-gray-400'}">#{i + 1}</span>
                   {#if entry.isMe}
-                    <img src={momoImg} alt="Momo" class="w-7 h-7 object-contain mix-blend-multiply" />
+                    <UserAvatar
+                      src={primaryAccount?.avatar}
+                      alt={entry.name}
+                      sizeClass="w-8 h-8"
+                      borderClass="border border-sky-300"
+                    />
                   {:else}
-                    <span class="text-2xl">{entry.avatar}</span>
+                    <div class="w-8 h-8 rounded-full {entry.badgeBg} flex items-center justify-center font-black text-xs shrink-0">
+                      {entry.initial}
+                    </div>
                   {/if}
                   <span class="font-black text-sm text-gray-800">{entry.name}</span>
                 </div>
@@ -332,14 +467,19 @@
         </div>
       {:else if activeTab === 'quests'}
         <div class="duo-card p-6 space-y-5">
-          <div>
-            <h2 class="text-2xl font-black text-gray-800">Misi Harian</h2>
-            <p class="text-xs font-bold text-gray-400">Selesaikan target belajar hari ini untuk melatih logika kode.</p>
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-2xl font-black text-gray-800">Misi Harian</h2>
+              <p class="text-xs font-bold text-gray-400">Selesaikan target belajar hari ini untuk melatih logika kode.</p>
+            </div>
+            <img src={iconMountain} alt="" class="w-10 h-10 object-contain" />
           </div>
 
           <div class="space-y-4">
             <div class="p-4 rounded-2xl border-2 border-gray-200 flex items-center gap-4">
-              <span class="text-3xl">⚡</span>
+              <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-500 flex items-center justify-center shrink-0">
+                <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" /></svg>
+              </div>
               <div class="flex-1">
                 <div class="flex justify-between text-sm font-black mb-1.5">
                   <span>Dapatkan 150 XP</span>
@@ -352,7 +492,9 @@
             </div>
 
             <div class="p-4 rounded-2xl border-2 border-gray-200 flex items-center gap-4">
-              <span class="text-3xl">🎯</span>
+              <div class="w-10 h-10 rounded-xl bg-emerald-100 text-[#58cc02] flex items-center justify-center shrink-0">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>
+              </div>
               <div class="flex-1">
                 <div class="flex justify-between text-sm font-black mb-1.5">
                   <span>Selesaikan 1 Pelajaran Kode</span>
@@ -365,7 +507,9 @@
             </div>
 
             <div class="p-4 rounded-2xl border-2 border-gray-200 flex items-center gap-4">
-              <span class="text-3xl">🧠</span>
+              <div class="w-10 h-10 rounded-xl bg-sky-100 text-[#1cb0f6] flex items-center justify-center shrink-0">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 7v5l3 2"/></svg>
+              </div>
               <div class="flex-1">
                 <div class="flex justify-between text-sm font-black mb-1.5">
                   <span>Jawab 3 Kuis Tebak Variabel</span>
@@ -380,36 +524,79 @@
         </div>
       {:else if activeTab === 'profile'}
         <div class="duo-card p-6 space-y-5">
-          <div class="flex items-center justify-between gap-4">
+          <div class="flex flex-wrap items-center justify-between gap-4">
             <div class="flex items-center gap-4">
-              {#if githubUser?.avatar_url}
-                <img src={githubUser.avatar_url} alt={githubUser.login} class="w-16 h-16 rounded-full border-2 border-[#58cc02]" />
-              {:else}
-                <div class="w-16 h-16 rounded-full bg-amber-50 border-2 border-amber-200 flex items-center justify-center p-1.5">
-                  <img src={momoImg} alt="Momo" class="w-full h-full object-contain mix-blend-multiply" />
-                </div>
-              {/if}
+              <UserAvatar
+                src={primaryAccount?.avatar}
+                alt={primaryAccount ? primaryAccount.name : 'Momo'}
+                sizeClass="w-16 h-16"
+                borderClass="border-2 {appUser?.provider === 'google' ? 'border-[#1cb0f6]' : githubUser ? 'border-[#58cc02]' : 'border-amber-200'}"
+              />
               <div>
-                <h2 class="text-xl font-black text-gray-800">{githubUser ? `@${githubUser.login}` : 'Pembelajar ExCode'}</h2>
-                <p class="text-xs font-bold text-gray-400">File aktif: {fileName} ({fileBadge})</p>
+                <h2 class="text-xl font-black text-gray-800">
+                  {primaryAccount ? primaryAccount.name : 'Pembelajar ExCode'}
+                </h2>
+                <p class="text-xs font-bold text-gray-400">
+                  {primaryAccount ? `${primaryAccount.subLabel} • ` : ''}File aktif: {fileName} ({fileBadge})
+                </p>
               </div>
             </div>
-            <button onclick={onOpenGithub} class="duo-btn duo-blue px-4 py-2 text-xs">
-              {githubUser ? 'Kelola GitHub' : 'Login GitHub'}
+            <div class="flex items-center gap-2">
+              <button onclick={openWorkspaceImportRepo} class="duo-btn duo-blue px-4 py-2 text-xs">
+                {githubUser ? 'Kelola GitHub' : 'Hubungkan GitHub'}
+              </button>
+              {#if (appUser || githubUser) && onLogout}
+                <button onclick={onLogout} class="duo-btn duo-outline px-3 py-2 text-xs text-red-600 border-red-200">
+                  Logout
+                </button>
+              {/if}
+            </div>
+          </div>
+
+          <!-- GitHub Integration Status inside Profile -->
+          <div class="p-4 rounded-2xl border-2 border-gray-200 bg-gray-50/70 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              {#if githubUser}
+                <UserAvatar src={githubUser.avatar_url} alt={githubUser.login} sizeClass="w-10 h-10" borderClass="border-2 border-[#58cc02]" />
+                <div>
+                  <p class="text-xs font-black text-gray-800">GitHub Terhubung: @{githubUser.login}</p>
+                  <p class="text-[11px] font-bold text-emerald-600">Akses import repository Public & Private aktif</p>
+                </div>
+              {:else}
+                <div class="w-10 h-10 rounded-full bg-gray-900 text-white flex items-center justify-center shrink-0">
+                  <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
+                </div>
+                <div>
+                  <p class="text-xs font-black text-gray-800">GitHub Belum Terhubung</p>
+                  <p class="text-[11px] font-bold text-gray-400">Hubungkan akun GitHub untuk import repo Public & Private</p>
+                </div>
+              {/if}
+            </div>
+            <button onclick={openWorkspaceImportRepo} class="duo-btn duo-outline px-3 py-1.5 text-xs bg-white">
+              {githubUser ? 'Buka Repo' : 'Hubungkan'}
             </button>
           </div>
 
           <div class="grid grid-cols-3 gap-3">
             <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center">
-              <p class="text-xl font-black text-orange-500">🔥 {streak}</p>
+              <p class="text-xl font-black text-orange-500 flex items-center justify-center gap-1.5">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2.2c.3 2.5-.8 4.4-2.1 5.9C9.8 9.9 9 11.4 9 13.5a3 3 0 0 0 6 0c0-1.1-.4-2.2-1.1-3.1 2.7 1.1 4.6 3.7 4.6 6.8a6.5 6.5 0 1 1-13 0c0-4.2 3.1-7.8 5.2-10.3 1.1-1.3 2.1-2.8 2.8-4.7z"/></svg>
+                {streak}
+              </p>
               <p class="text-xs font-bold text-gray-400 mt-0.5">Streak</p>
             </div>
             <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center">
-              <p class="text-xl font-black text-sky-500">💎 {xp}</p>
+              <p class="text-xl font-black text-sky-500 flex items-center justify-center gap-1.5">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12l4 6-10 12L2 9l4-6z"/></svg>
+                {xp}
+              </p>
               <p class="text-xs font-bold text-gray-400 mt-0.5">Total XP</p>
             </div>
             <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center">
-              <p class="text-xl font-black text-red-500">❤️ {hearts}</p>
+              <p class="text-xl font-black text-red-500 flex items-center justify-center gap-1.5">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+                {hearts}
+              </p>
               <p class="text-xs font-bold text-gray-400 mt-0.5">Nyawa</p>
             </div>
           </div>
@@ -419,50 +606,61 @@
   </main>
 
   <!-- ================= RIGHT SIDEBAR (STATS, GITHUB CARD, DAILY QUESTS) ================= -->
+  {#if activeTab !== 'workspace'}
   <aside class="hidden lg:flex lg:w-96 shrink-0 flex-col gap-5 py-6 pr-6">
-    <!-- Top Gamification Stats Row -->
+    <!-- Top Gamification Stats Row (SVG icons, no emoji) -->
     <div class="flex items-center justify-between px-2 py-1">
       <button
-        onclick={onOpenGithub}
+        onclick={openWorkspaceImportRepo}
         class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl border-2 border-gray-200 hover:bg-gray-50 text-xs font-black text-gray-600 cursor-pointer"
         title="Pilih Repo / Bahasa"
       >
-        <span>💻</span>
+        <svg class="w-4 h-4 text-gray-500 shrink-0" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M8 9l-3 3 3 3m8-6l3 3-3 3M14 5l-4 14" />
+        </svg>
         <span class="truncate max-w-[90px]">{fileBadge}</span>
       </button>
 
       <div class="flex items-center gap-1.5 font-black text-sm text-orange-500" title="Streak">
-        <span>🔥</span> <span>{streak}</span>
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2.2c.3 2.5-.8 4.4-2.1 5.9C9.8 9.9 9 11.4 9 13.5a3 3 0 0 0 6 0c0-1.1-.4-2.2-1.1-3.1 2.7 1.1 4.6 3.7 4.6 6.8a6.5 6.5 0 1 1-13 0c0-4.2 3.1-7.8 5.2-10.3 1.1-1.3 2.1-2.8 2.8-4.7z"/></svg>
+        <span>{streak}</span>
       </div>
       <div class="flex items-center gap-1.5 font-black text-sm text-sky-500" title="Total XP">
-        <span>💎</span> <span>{xp}</span>
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12l4 6-10 12L2 9l4-6z"/></svg>
+        <span>{xp}</span>
       </div>
       <div class="flex items-center gap-1.5 font-black text-sm text-red-500" title="Nyawa">
-        <span>❤️</span> <span>{hearts}</span>
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+        <span>{hearts}</span>
       </div>
     </div>
 
-    <!-- Card 1: Buka Papan Skor / Hubungkan GitHub -->
+    <!-- Card 1: Hubungkan GitHub (menampilkan avatar GitHub khusus integrasi GitHub) -->
     <div class="duo-card p-5">
       <h3 class="font-black text-base text-gray-800 mb-3">
-        {githubUser ? 'Akun GitHub Terhubung!' : 'Import Repo GitHub!'}
+        {githubUser ? 'Akun GitHub Terhubung!' : appUser ? `Halo, ${appUser.displayName}!` : 'Import Repo GitHub!'}
       </h3>
       <div class="flex items-center gap-4 mb-4">
-        {#if githubUser?.avatar_url}
-          <img src={githubUser.avatar_url} alt={githubUser.login} class="w-12 h-12 rounded-full border-2 border-[#58cc02] shrink-0" />
+        {#if githubUser}
+          <UserAvatar src={githubUser.avatar_url} alt={githubUser.login} sizeClass="w-12 h-12" borderClass="border-2 border-[#58cc02]" />
           <p class="text-xs font-bold text-gray-500 leading-relaxed">
-            Login sebagai <span class="text-gray-800 font-black">@{githubUser.login}</span>. Pilih repo Public atau Private untuk langsung dibedah!
+            GitHub aktif sebagai <span class="text-gray-800 font-black">@{githubUser.login}</span>. Pilih repo Public atau Private untuk langsung dibedah!
+          </p>
+        {:else if appUser}
+          <UserAvatar src={appUser.photoURL} alt={appUser.displayName} sizeClass="w-12 h-12" borderClass="border-2 border-[#1cb0f6]" />
+          <p class="text-xs font-bold text-gray-500 leading-relaxed">
+            Login Google aktif (<span class="text-gray-800 font-black">{appUser.email || appUser.displayName}</span>). Hubungkan GitHub untuk import repo Public & Private!
           </p>
         {:else}
-          <div class="w-12 h-12 rounded-2xl bg-gray-100 border-2 border-gray-200 flex items-center justify-center text-2xl shrink-0">
-            🛡️
+          <div class="w-12 h-12 rounded-2xl bg-gray-900 text-white flex items-center justify-center shrink-0">
+            <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
           </div>
           <p class="text-xs font-bold text-gray-500 leading-relaxed">
-            Login GitHub untuk mengimpor repository Public & Private kamu langsung ke visualizer kode.
+            Hubungkan akun GitHub untuk mengimpor repository Public & Private kamu langsung ke visualizer kode.
           </p>
         {/if}
       </div>
-      <button onclick={onOpenGithub} class="duo-btn duo-blue w-full py-2.5 text-xs">
+      <button onclick={openWorkspaceImportRepo} class="duo-btn duo-blue w-full py-2.5 text-xs">
         {githubUser ? 'Pilih Repo GitHub' : 'Login & Import Repo'}
       </button>
     </div>
@@ -482,7 +680,9 @@
       <div class="space-y-4">
         <!-- Quest 1 -->
         <div class="flex items-center gap-3">
-          <span class="text-2xl shrink-0">⚡</span>
+          <div class="w-8 h-8 rounded-lg bg-amber-100 text-amber-500 flex items-center justify-center shrink-0">
+            <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" /></svg>
+          </div>
           <div class="flex-1 min-w-0">
             <p class="text-xs font-black text-gray-700 mb-1.5">Dapatkan 150 XP</p>
             <div class="relative w-full h-4 bg-gray-200 rounded-full overflow-hidden">
@@ -492,12 +692,14 @@
               </span>
             </div>
           </div>
-          <span class="text-xl shrink-0">🧰</span>
+          <img src={iconMedal} alt="" class="w-6 h-6 object-contain shrink-0" />
         </div>
 
         <!-- Quest 2 -->
         <div class="flex items-center gap-3">
-          <span class="text-2xl shrink-0">🎯</span>
+          <div class="w-8 h-8 rounded-lg bg-emerald-100 text-[#58cc02] flex items-center justify-center shrink-0">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>
+          </div>
           <div class="flex-1 min-w-0">
             <p class="text-xs font-black text-gray-700 mb-1.5">Selesaikan 1 pelajaran</p>
             <div class="relative w-full h-4 bg-gray-200 rounded-full overflow-hidden">
@@ -507,12 +709,14 @@
               </span>
             </div>
           </div>
-          <span class="text-xl shrink-0">🧰</span>
+          <img src={iconMountain} alt="" class="w-6 h-6 object-contain shrink-0" />
         </div>
 
         <!-- Quest 3 -->
         <div class="flex items-center gap-3">
-          <span class="text-2xl shrink-0">⏱️</span>
+          <div class="w-8 h-8 rounded-lg bg-sky-100 text-[#1cb0f6] flex items-center justify-center shrink-0">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 7v5l3 2"/></svg>
+          </div>
           <div class="flex-1 min-w-0">
             <p class="text-xs font-black text-gray-700 mb-1.5">Jawab 3 kuis benar</p>
             <div class="relative w-full h-4 bg-gray-200 rounded-full overflow-hidden">
@@ -522,11 +726,12 @@
               </span>
             </div>
           </div>
-          <span class="text-xl shrink-0">🧰</span>
+          <img src={iconChecklist} alt="" class="w-6 h-6 object-contain shrink-0" />
         </div>
       </div>
     </div>
   </aside>
+  {/if}
 
   <!-- ================= MOBILE BOTTOM NAVIGATION ================= -->
   <nav class="flex md:hidden fixed bottom-0 inset-x-0 bg-white border-t-2 border-gray-200 px-2 py-2 justify-around z-20">
@@ -534,13 +739,9 @@
       <img src={iconBook} alt="" class="w-6 h-6 object-contain" />
       <span>Belajar</span>
     </button>
-    <button onclick={onOpenVisualizer} class="flex flex-col items-center gap-0.5 text-[10px] font-black text-gray-400">
+    <button onclick={() => { isImportRepoView = false; activeTab = 'workspace'; }} class="flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'workspace' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
       <img src={iconChecklist} alt="" class="w-6 h-6 object-contain" />
       <span>Bedah</span>
-    </button>
-    <button onclick={onOpenGithub} class="flex flex-col items-center gap-0.5 text-[10px] font-black text-gray-400">
-      <img src={iconCloud} alt="" class="w-6 h-6 object-contain" />
-      <span>GitHub</span>
     </button>
     <button onclick={() => (activeTab = 'quests')} class="flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'quests' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
       <img src={iconMountain} alt="" class="w-6 h-6 object-contain" />

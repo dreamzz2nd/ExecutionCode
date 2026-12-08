@@ -780,7 +780,11 @@ function analyzePython(code: string): CodeDiagnostic[] {
  */
 export function analyzeCodeDiagnostics(code: string, fileName: string): CodeDiagnostic[] {
   if (!code.trim()) return [];
-  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  const lowerName = fileName.trim().toLowerCase();
+  if (lowerName.endsWith('.blade.php')) {
+    return analyzeHtml(code);
+  }
+  const ext = lowerName.split('.').pop() ?? '';
 
   switch (ext) {
     case 'js':

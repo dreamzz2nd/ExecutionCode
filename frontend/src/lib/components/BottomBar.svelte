@@ -7,6 +7,7 @@
     canGoPrev: boolean;
     canGoNext: boolean;
     isFinished: boolean;
+    isExplaining?: boolean;
     onPrev: () => void;
     onNext: () => void;
   }
@@ -17,48 +18,58 @@
     canGoPrev,
     canGoNext,
     isFinished,
+    isExplaining = false,
     onPrev,
     onNext
   }: Props = $props();
 </script>
 
-<footer class="bg-white border-t-2 border-gray-200 px-6 py-4 sticky bottom-0 z-20 transition-colors duration-300">
-  <div class="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
+<footer class="bg-white border-t-2 border-gray-200 px-3 sm:px-4 py-2 shrink-0 z-20 transition-colors duration-300">
+  <div class="w-full flex flex-col sm:flex-row items-center justify-between gap-2.5">
     
-    <!-- Maskot & Balon Penjelasan -->
-    <div class="flex items-center gap-4 w-full sm:w-auto">
+    <!-- Maskot & Balon Penjelasan Ringkas -->
+    <div class="flex items-center gap-2.5 w-full sm:w-auto min-w-0 flex-1">
       <div 
-        class="w-14 h-14 rounded-2xl bg-amber-50 border-2 border-amber-300 border-b-4 flex items-center justify-center shadow-xs shrink-0 select-none transform transition-transform hover:scale-105 active:scale-95 p-1"
+        class="w-9 h-9 rounded-xl bg-amber-50 border-2 border-amber-300 border-b-2 flex items-center justify-center shadow-2xs shrink-0 select-none p-0.5"
       >
         {#if isFinished}
-          <span class="text-3xl">🎉</span>
+          <svg class="w-5 h-5 text-[#58cc02]" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+          </svg>
         {:else}
-          <img src={momoImg} alt="Momo" class="w-11 h-11 object-contain mix-blend-multiply" />
+          <img src={momoImg} alt="Momo" class="w-7 h-7 object-contain mix-blend-multiply" />
         {/if}
       </div>
-      <div class="bg-gray-100 border-2 border-gray-200 rounded-2xl px-4 py-2.5 max-w-xl flex-1">
-        <p class="text-xs font-black uppercase text-gray-400">{title}</p>
-        <p class="text-sm sm:text-base font-extrabold text-gray-700 leading-snug">
+      <div class="bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 flex-1 min-w-0">
+        <div class="flex items-center gap-2 mb-0.5">
+          <p class="text-[10px] font-black uppercase text-gray-400 leading-none">{title}</p>
+          {#if isExplaining}
+            <span class="text-[10px] font-black text-[#1899d6] animate-pulse leading-none">
+              AI sedang menjabarkan...
+            </span>
+          {/if}
+        </div>
+        <p class="text-xs sm:text-sm font-extrabold text-gray-700 line-clamp-3 leading-snug" title={explanation}>
           {explanation}
         </p>
       </div>
     </div>
 
     <!-- Tombol Kontrol (Prev / Next) -->
-    <div class="flex items-center gap-3 w-full sm:w-auto justify-end">
+    <div class="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0">
       <button 
         onclick={onPrev} 
         disabled={!canGoPrev} 
-        class="duo-btn duo-outline px-5 py-3.5 text-sm"
+        class="duo-btn duo-outline px-3.5 py-2 text-xs"
       >
         ◀ Mundur
       </button>
 
       <button 
         onclick={onNext} 
-        class="duo-btn {isFinished ? 'duo-blue' : 'duo-green'} px-8 py-3.5 text-base flex-1 sm:flex-initial"
+        class="duo-btn {isFinished ? 'duo-blue' : 'duo-green'} px-5 py-2 text-xs sm:text-sm flex-1 sm:flex-initial"
       >
-        {isFinished ? 'ULANGI ↺' : 'JALANKAN BARIS ▶'}
+        {isFinished ? 'ULANGI ↺' : 'JALANKAN BLOK ▶'}
       </button>
     </div>
 

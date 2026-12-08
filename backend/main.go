@@ -62,6 +62,7 @@ func sendJSON(w http.ResponseWriter, status int, payload Response) {
 }
 
 func main() {
+	loadDotEnvIfPresent(".env", "backend/.env")
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
@@ -118,6 +119,12 @@ func main() {
 
 	// 3. GitHub OAuth & Repo Import Proxy
 	registerGitHubRoutes(mux)
+
+	// 4. Multi-language Code Execution Proxy
+	registerCodeRunnerRoutes(mux)
+
+	// 5. Gemini AI Code & Repo Flow Analyzer
+	registerGeminiRoutes(mux)
 
 	server := &http.Server{
 		Addr:         ":" + port,

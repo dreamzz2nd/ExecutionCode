@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -114,5 +116,43 @@ func TestGitHubLoginRedirectAndAuthMe(t *testing.T) {
 	mux.ServeHTTP(reposRec, reposReq)
 	if reposRec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 when unauthenticated, got %d", reposRec.Code)
+	}
+}
+
+func TestExtractRepoZipFiles(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+
+	entries := map[string][]byte{
+		"owner-repo-1234/":                         {},
+		"owner-repo-1234/README.md":                []byte("# Hello"),
+		"owner-repo-1234/backend/main.go":          []byte("package main\nfunc main() {}\n"),
+		"owner-repo-1234/frontend/src/App.svelte":  []byte("<h1>Hi</h1>"),
+		"owner-repo-1234/node_modules/a/index.js":  []byte("ignored"),
+		"owner-repo-1234/assets/logo.png":          {0x89, 0x50, 0x4e, 0x47, 0x00, 0x01},
+	}
+
+	for name, content := range entries {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("zip create %s: %v", name, err)
+		}
+		if _, err := w.Write(content); err != nil {
+			t.Fatalf("zip write %s: %v", name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip close: %v", err)
+	}
+
+	files, _, err := extractRepoZipFiles(buf.Bytes(), 50, 64*1024)
+	if err != nil {
+		t.Fatalf("extractRepoZipFiles failed: %v", err)
+	}
+	if len(files) != 3 {
+		t.Fatalf("expected 3 extracted text files, got %d: %+v", len(files), files)
+	}
+	if files[0].Path != "README.md" || files[1].Path != "backend/main.go" || files[2].Path != "frontend/src/App.svelte" {
+		t.Fatalf("unexpected extracted paths: %+v", files)
 	}
 }

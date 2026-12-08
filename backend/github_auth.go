@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -18,9 +20,11 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -31,9 +35,9 @@ const (
 )
 
 var (
-	repoSegmentPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	codeFilePattern    = regexp.MustCompile(`(?i)\.(js|ts|jsx|tsx|py|php|go|java|c|cpp|rb|svelte)$`)
-	ghHTTPClient       = &http.Client{Timeout: 15 * time.Second}
+	repoSegmentPattern   = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	binaryMediaPattern   = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp|svg|ico|bmp|tiff?|avif|heic|psd|mp4|mkv|avi|mov|wmv|flv|webm|m4v|mp3|wav|ogg|flac|aac|m4a|exe|dll|so|dylib|msi|bat|cmd|scr|vbs|ps1|jar|war|apk|ipa|dmg|iso|bin|class|pyc|pyo|o|obj|a|lib|wasm|zip|rar|7z|tar|gz|bz2|xz|pdf|docx?|xlsx?|pptx?|woff2?|ttf|otf|eot|sqlite|db)$`)
+	ghHTTPClient         = &http.Client{Timeout: 30 * time.Second}
 
 	ephemeralKeyOnce sync.Once
 	ephemeralKey     []byte
@@ -264,11 +268,13 @@ func escapeGitHubPath(rawPath string) (string, bool) {
 func registerGitHubRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/auth/github/login", enableCORS(handleGitHubLogin))
 	mux.HandleFunc("/api/auth/github/callback", enableCORS(handleGitHubCallback))
+	mux.HandleFunc("/api/auth/github/token", enableCORS(handleGitHubTokenExchange))
 	mux.HandleFunc("/api/auth/me", enableCORS(handleAuthMe))
 	mux.HandleFunc("/api/auth/logout", enableCORS(handleAuthLogout))
 	mux.HandleFunc("/api/github/repos", enableCORS(handleGitHubRepos))
 	mux.HandleFunc("/api/github/tree", enableCORS(handleGitHubTree))
 	mux.HandleFunc("/api/github/file", enableCORS(handleGitHubFile))
+	mux.HandleFunc("/api/github/archive", enableCORS(handleGitHubArchive))
 }
 
 func handleGitHubLogin(w http.ResponseWriter, r *http.Request) {
@@ -417,6 +423,61 @@ func handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.Redirect(w, r, getFrontendRedirectURL(r, "github_connected=1"), http.StatusFound)
+}
+
+func handleGitHubTokenExchange(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		sendJSON(w, http.StatusMethodNotAllowed, Response{Success: false, Message: "Method not allowed"})
+		return
+	}
+
+	var body struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil || strings.TrimSpace(body.AccessToken) == "" {
+		sendJSON(w, http.StatusBadRequest, Response{Success: false, Message: "Access token GitHub tidak valid"})
+		return
+	}
+
+	token := strings.TrimSpace(body.AccessToken)
+	rawUserResp, userStatus, err := doGitHubJSON(
+		r.Context(),
+		http.MethodGet,
+		"https://api.github.com/user",
+		token,
+		nil,
+		"",
+	)
+	if err != nil || userStatus != http.StatusOK {
+		sendJSON(w, http.StatusUnauthorized, Response{Success: false, Message: "Token GitHub tidak valid atau kedaluwarsa"})
+		return
+	}
+
+	var ghUser githubUserPublic
+	if err := json.Unmarshal(rawUserResp, &ghUser); err != nil || ghUser.Login == "" {
+		sendJSON(w, http.StatusBadGateway, Response{Success: false, Message: "Gagal membaca profil GitHub"})
+		return
+	}
+
+	sess := githubSession{
+		AccessToken: token,
+		Login:       ghUser.Login,
+		Name:        ghUser.Name,
+		AvatarURL:   ghUser.AvatarURL,
+		ExpiresAt:   time.Now().Add(sessionTTL).Unix(),
+	}
+	if err := sealSession(w, r, sess); err != nil {
+		sendJSON(w, http.StatusInternalServerError, Response{Success: false, Message: "Gagal menyimpan sesi GitHub"})
+		return
+	}
+
+	sendJSON(w, http.StatusOK, Response{
+		Success: true,
+		Message: "Sesi GitHub berhasil disimpan",
+		Data: map[string]any{
+			"user": ghUser,
+		},
+	})
 }
 
 func handleAuthMe(w http.ResponseWriter, r *http.Request) {
@@ -571,11 +632,11 @@ func handleGitHubTree(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filtered := make([]githubFileNode, 0, 100)
+	filtered := make([]githubFileNode, 0, 300)
 	for _, item := range treeResp.Tree {
-		if item.Type == "blob" && codeFilePattern.MatchString(item.Path) {
+		if item.Type == "blob" && !shouldSkipArchivePath(item.Path) {
 			filtered = append(filtered, item)
-			if len(filtered) >= 100 {
+			if len(filtered) >= 300 {
 				break
 			}
 		}
@@ -666,6 +727,169 @@ func handleGitHubFile(w http.ResponseWriter, r *http.Request) {
 			"path":    fileResp.Path,
 			"content": decoded,
 			"size":    fileResp.Size,
+		},
+	})
+}
+
+type importedRepoFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+func shouldSkipArchivePath(relPath string) bool {
+	if relPath == "" {
+		return true
+	}
+	lower := strings.ToLower(relPath)
+	segments := strings.Split(lower, "/")
+	for _, seg := range segments {
+		switch seg {
+		case ".git", "node_modules", "dist", "build", ".svelte-kit", ".next", ".nuxt", "vendor", "__pycache__", ".venv", "venv":
+			return true
+		}
+	}
+	if strings.HasSuffix(lower, "package-lock.json") || strings.HasSuffix(lower, "yarn.lock") || strings.HasSuffix(lower, "pnpm-lock.yaml") {
+		return true
+	}
+	return binaryMediaPattern.MatchString(relPath)
+}
+
+func extractRepoZipFiles(zipBytes []byte, maxFiles int, maxFileBytes int) ([]importedRepoFile, int, error) {
+	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil {
+		return nil, 0, err
+	}
+
+	files := make([]importedRepoFile, 0, min(maxFiles, len(zr.File)))
+	totalSkipped := 0
+
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		// GitHub zipball prefixes entries with "<owner>-<repo>-<sha>/"
+		slashIdx := strings.IndexByte(f.Name, '/')
+		if slashIdx < 0 || slashIdx+1 >= len(f.Name) {
+			continue
+		}
+		relPath := strings.Trim(f.Name[slashIdx+1:], "/")
+		if shouldSkipArchivePath(relPath) {
+			continue
+		}
+		if f.UncompressedSize64 > uint64(maxFileBytes) {
+			totalSkipped++
+			continue
+		}
+		if len(files) >= maxFiles {
+			totalSkipped++
+			continue
+		}
+
+		rc, err := f.Open()
+		if err != nil {
+			totalSkipped++
+			continue
+		}
+		contentBytes, err := io.ReadAll(io.LimitReader(rc, int64(maxFileBytes)+1))
+		_ = rc.Close()
+		if err != nil || len(contentBytes) > maxFileBytes {
+			totalSkipped++
+			continue
+		}
+		if bytes.IndexByte(contentBytes, 0) >= 0 || !utf8.Valid(contentBytes) {
+			totalSkipped++
+			continue
+		}
+
+		files = append(files, importedRepoFile{
+			Path:    relPath,
+			Content: string(contentBytes),
+		})
+	}
+
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].Path < files[j].Path
+	})
+	return files, totalSkipped, nil
+}
+
+func handleGitHubArchive(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		sendJSON(w, http.StatusMethodNotAllowed, Response{Success: false, Message: "Method not allowed"})
+		return
+	}
+
+	repo := strings.TrimSpace(r.URL.Query().Get("repo"))
+	owner, name, ok := isValidRepoFullName(repo)
+	if !ok {
+		sendJSON(w, http.StatusBadRequest, Response{Success: false, Message: "Parameter repo tidak valid"})
+		return
+	}
+
+	branch := strings.TrimSpace(r.URL.Query().Get("branch"))
+	if branch == "" {
+		branch = "main"
+	}
+
+	token := ""
+	if sess, err := readSession(r); err == nil {
+		token = sess.AccessToken
+	}
+
+	targetURL := fmt.Sprintf(
+		"https://api.github.com/repos/%s/%s/zipball/%s",
+		url.PathEscape(owner),
+		url.PathEscape(name),
+		url.PathEscape(branch),
+	)
+
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
+	if err != nil {
+		sendJSON(w, http.StatusInternalServerError, Response{Success: false, Message: "Gagal membuat request arsip repo"})
+		return
+	}
+	req.Header.Set("Accept", "application/vnd.github.v3+json")
+	req.Header.Set("User-Agent", "ExCode-App")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	resp, err := ghHTTPClient.Do(req)
+	if err != nil {
+		sendJSON(w, http.StatusBadGateway, Response{Success: false, Message: "Gagal mengunduh repository dari GitHub"})
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		clearCookie(w, r, sessionCookieName, "/")
+		sendJSON(w, http.StatusUnauthorized, Response{Success: false, Message: "Sesi GitHub kedaluwarsa. Silakan hubungkan ulang."})
+		return
+	}
+	if resp.StatusCode != http.StatusOK {
+		sendJSON(w, resp.StatusCode, Response{Success: false, Message: "Gagal mengunduh arsip repository dari GitHub."})
+		return
+	}
+
+	const maxZipBytes = 15 << 20
+	zipBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxZipBytes+1))
+	if err != nil || len(zipBytes) > maxZipBytes {
+		sendJSON(w, http.StatusRequestEntityTooLarge, Response{Success: false, Message: "Ukuran repository terlalu besar (maksimal 15 MB)."})
+		return
+	}
+
+	files, skipped, err := extractRepoZipFiles(zipBytes, 250, 256<<10)
+	if err != nil {
+		sendJSON(w, http.StatusBadGateway, Response{Success: false, Message: "Gagal mengekstrak arsip repository"})
+		return
+	}
+
+	sendJSON(w, http.StatusOK, Response{
+		Success: true,
+		Message: "Seluruh repository berhasil diimpor",
+		Data: map[string]any{
+			"files":   files,
+			"skipped": skipped,
 		},
 	})
 }

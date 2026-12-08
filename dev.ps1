@@ -18,15 +18,24 @@ if (Test-Path $envFile) {
 }
 
 $backendProc = $null
-$portBusy = $false
 try {
-  $conn = Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue
-  if ($conn) { $portBusy = $true }
+  $conns = Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue
+  if ($conns) {
+    foreach ($c in $conns) {
+      $proc = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue
+      if ($proc -and ($proc.ProcessName -eq "excode-backend" -or $proc.ProcessName -eq "server")) {
+        Write-Host "[INFO] Menghentikan Backend Go versi lama (PID $($proc.Id)) agar memakai kode terbaru..." -ForegroundColor Yellow
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 400
+      }
+    }
+  }
 } catch {}
 
 try {
-  if ($portBusy) {
-    Write-Host "[INFO] Backend sudah berjalan di http://localhost:8080 (menggunakan proses aktif)." -ForegroundColor Yellow
+  $stillBusy = Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue
+  if ($stillBusy) {
+    Write-Host "[INFO] Port 8080 sedang dipakai proses lain; menggunakan proses aktif." -ForegroundColor Yellow
   } else {
     Write-Host "[BACKEND] Menjalankan Backend Go di http://localhost:8080 ..." -ForegroundColor Cyan
     $backendProc = Start-Process -FilePath "go" -ArgumentList "run", "." -WorkingDirectory (Join-Path $root "backend") -NoNewWindow -PassThru

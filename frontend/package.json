@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "acorn": "^8.19.0",
-    "emmet": "^2.4.11"
+    "emmet": "^2.4.11",
+    "firebase": "^13.4.0"
   }
 }

@@ -1,57 +1,205 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import LandingPage from './lib/components/LandingPage.svelte';
-  import LearnHome from './lib/components/LearnHome.svelte';
+  import LearnHome, { type HomeTab } from './lib/components/LearnHome.svelte';
   import Header from './lib/components/Header.svelte';
   import CodeViewer from './lib/components/CodeViewer.svelte';
   import OneCompilerConsole from './lib/components/OneCompilerConsole.svelte';
   import BottomBar from './lib/components/BottomBar.svelte';
-  import GithubModal from './lib/components/GithubModal.svelte';
 
   import { SAMPLE_CODES } from './lib/data';
   import { buildUniversalTrace } from './lib/engine';
   import { sound } from './lib/audio';
-  import { fetchGithubAuthStatus, getGithubLoginUrl, type GithubUser } from './lib/github';
   import {
+    analyzeCodeWithGemini,
+    computeProjectLogicFingerprint,
+    computeSingleFileFingerprint,
+    explainBlocksWithGemini,
+    type AiAnalysisResult
+  } from './lib/ai';
+  import { validateAndReadFileList, type ValidatedLocalFile } from './lib/fileValidation';
+  import { fetchGithubAuthStatus, type GithubUser, type ImportedRepoFile } from './lib/github';
+  import {
+    subscribeAuthState,
+    loginWithGoogle,
+    loginWithGithubFirebase,
+    logoutAllAuth,
+    formatFirebaseAuthError,
+    type AppAuthUser
+  } from './lib/firebase';
+  import {
+    detectLanguage,
     detectLanguageFromFileName,
     getLanguageById,
     type LanguageId
   } from './lib/languages';
-  import type { ExecutionStep, WorkspaceNode } from './lib/types';
+  import type { ExCodeProject, ExecutionStep, WorkspaceNode } from './lib/types';
+
+  const NAV_STORAGE_KEY = 'excode_nav_state_v1';
+  const PROJECTS_STORAGE_KEY = 'excode_projects_v1';
+  const AI_STORAGE_KEY = 'excode_ai_analysis_v1';
+  const AI_BLOCKS_STORAGE_KEY = 'excode_ai_blocks_v1';
+
+  interface NavState {
+    activeView: 'landing' | 'home' | 'lesson';
+    homeTab: HomeTab;
+    activeProjectId: string | null;
+    consolePanelTab?: 'terminal' | 'ai';
+  }
+
+  function loadNavState(): NavState {
+    try {
+      const raw = sessionStorage.getItem(NAV_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<NavState>;
+        if (
+          parsed.activeView === 'home' ||
+          parsed.activeView === 'lesson' ||
+          parsed.activeView === 'landing'
+        ) {
+          return {
+            activeView: parsed.activeView,
+            homeTab: parsed.homeTab || 'learn',
+            activeProjectId: parsed.activeProjectId ?? null,
+            consolePanelTab: parsed.consolePanelTab === 'ai' ? 'ai' : 'terminal'
+          };
+        }
+      }
+    } catch {
+      // Abaikan jika sessionStorage tidak tersedia
+    }
+    return { activeView: 'landing', homeTab: 'learn', activeProjectId: null };
+  }
+
+  function createDefaultProject(): ExCodeProject {
+    return {
+      id: 'proj:starter-checkout',
+      name: 'checkoutController.js',
+      source: 'local',
+      nodes: [
+        {
+          id: 'file:checkoutController.js',
+          name: 'checkoutController.js',
+          path: 'checkoutController.js',
+          type: 'file',
+          parentId: null,
+          content: SAMPLE_CODES.js.code
+        }
+      ],
+      openTabIds: ['file:checkoutController.js'],
+      activeFileId: 'file:checkoutController.js',
+      updatedAt: Date.now()
+    };
+  }
+
+  function loadStoredProjects(): ExCodeProject[] {
+    try {
+      const raw = localStorage.getItem(PROJECTS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as ExCodeProject[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Abaikan jika localStorage tidak tersedia
+    }
+    return [createDefaultProject()];
+  }
+
+  function loadStoredAiAnalyses(): Record<string, AiAnalysisResult> {
+    try {
+      const raw = localStorage.getItem(AI_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, AiAnalysisResult>;
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // Abaikan jika localStorage tidak tersedia
+    }
+    return {};
+  }
+
+  function loadStoredAiBlockCache(): Record<string, Record<number, string>> {
+    try {
+      const raw = localStorage.getItem(AI_BLOCKS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, Record<number, string>>;
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // Abaikan jika localStorage tidak tersedia
+    }
+    return {};
+  }
+
+  const initialNav = loadNavState();
+  const initialProjects = loadStoredProjects();
+  const initialActiveProjectId =
+    initialNav.activeProjectId && initialProjects.some((p) => p.id === initialNav.activeProjectId && !p.trashed)
+      ? initialNav.activeProjectId
+      : (initialProjects.find((p) => !p.trashed)?.id ?? initialProjects[0]?.id ?? null);
+  const initialActiveProject =
+    initialProjects.find((p) => p.id === initialActiveProjectId) ?? initialProjects[0] ?? createDefaultProject();
+  const initialActiveFile =
+    initialActiveProject.nodes.find((n) => n.id === initialActiveProject.activeFileId && n.type === 'file') ??
+    initialActiveProject.nodes.find((n) => n.type === 'file') ??
+    null;
+  const initialDetectedLang = initialActiveFile ? detectLanguageFromFileName(initialActiveFile.name) : null;
 
   // State Utama Aplikasi (Svelte 5 Runes)
-  let activeRepoLabel = $state('Pilih Repo GitHub');
-  let fileName = $state('checkoutController.js');
-  let fileBadge = $state('JavaScript');
-  let rawCode = $state(SAMPLE_CODES.js.code);
+  let projects = $state<ExCodeProject[]>(initialProjects);
+  let activeProjectId = $state<string | null>(initialActiveProjectId);
+  let activeRepoLabel = $state(initialActiveProject.repoFullName || initialActiveProject.name || 'Pilih Repo GitHub');
+  let fileName = $state(initialActiveFile?.name ?? '');
+  let fileBadge = $state(initialDetectedLang?.label || (initialActiveFile ? 'JavaScript' : 'Proyek Kosong'));
+  let rawCode = $state(initialActiveFile?.content ?? '');
 
-  let workspaceNodes = $state<WorkspaceNode[]>([
-    {
-      id: 'file:checkoutController.js',
-      name: 'checkoutController.js',
-      path: 'checkoutController.js',
-      type: 'file',
-      parentId: null,
-      content: SAMPLE_CODES.js.code
-    }
-  ]);
-  let openTabIds = $state<string[]>(['file:checkoutController.js']);
-  let recentFileIds = $state<string[]>(['file:checkoutController.js']);
-  let activeFileId = $state<string | null>('file:checkoutController.js');
-  let selectedLanguageId = $state<LanguageId>('javascript');
+  let workspaceNodes = $state<WorkspaceNode[]>(initialActiveProject.nodes);
+  let openTabIds = $state<string[]>(
+    initialActiveProject.openTabIds.length > 0
+      ? initialActiveProject.openTabIds
+      : initialActiveFile
+        ? [initialActiveFile.id]
+        : []
+  );
+  let recentFileIds = $state<string[]>(
+    initialActiveFile ? [initialActiveFile.id] : []
+  );
+  let activeFileId = $state<string | null>(initialActiveFile?.id ?? null);
+  let selectedLanguageId = $state<LanguageId>(initialDetectedLang?.id ?? 'javascript');
   let consoleAutoRunSignal = $state(0);
   let isConsoleOpen = $state(true);
+  let consolePanelTab = $state<'terminal' | 'ai'>(initialNav.consolePanelTab ?? 'terminal');
+  let consoleWidth = $state(370);
+  let isResizingConsole = $state(false);
+  let aiAnalysisByProject = $state<Record<string, AiAnalysisResult>>(loadStoredAiAnalyses());
+  let aiBlockCache = $state<Record<string, Record<number, string>>>(loadStoredAiBlockCache());
+  const inFlightAiBlocks = new Set<string>();
+  let isExplainingBlocks = $state(false);
+  let aiLoading = $state(false);
+  let aiError = $state('');
 
-  let activeLanguage = $derived.by(
-    () => (fileName ? detectLanguageFromFileName(fileName) : null) ?? getLanguageById(selectedLanguageId)
+  let currentProjectFingerprint = $derived.by(() => computeProjectLogicFingerprint(workspaceNodes));
+  let currentProjectAiResult = $derived(
+    activeProjectId ? (aiAnalysisByProject[activeProjectId] ?? null) : null
+  );
+  let canReanalyzeProject = $derived.by(() => {
+    if (aiError) return true;
+    if (!currentProjectAiResult) return true;
+    if (!currentProjectAiResult.analyzed_fingerprint) return false;
+    return currentProjectFingerprint !== currentProjectAiResult.analyzed_fingerprint;
+  });
+
+  let activeLanguage = $derived.by(() =>
+    detectLanguage(fileName, rawCode, selectedLanguageId)
   );
 
   let rawLines = $derived(rawCode.split('\n'));
   let executionTrace: ExecutionStep[] = $state([]);
   let currentStep = $state(-1);
 
-  // Tampilan Awal: Landing (belum login) -> Peta Belajar Putih -> Visualizer Bedah Kode
-  let activeView = $state<'landing' | 'home' | 'lesson'>('landing');
+  // Tampilan Awal: Landing (belum login) -> Dashboard Sidebar (Belajar / Bedah Kode / Import Repo) -> Editor
+  let activeView = $state<'landing' | 'home' | 'lesson'>(initialNav.activeView);
+  let homeTab = $state<HomeTab>(initialNav.homeTab);
   let activeSampleKey = $state<'js' | 'php' | 'python' | null>('js');
 
   // Gamifikasi (digunakan di Peta Belajar)
@@ -64,10 +212,12 @@
   let completedSamples = $state<string[]>([]);
   let chestClaimed = $state(false);
 
-  // Modal & GitHub OAuth
-  let isGithubModalOpen = $state(false);
+  // Auth (Firebase Google/GitHub + Backend GitHub Session)
+  let appUser: AppAuthUser | null = $state(null);
   let githubUser: GithubUser | null = $state(null);
   let githubAuthError = $state('');
+  let landingAuthLoading: 'google' | 'github' | null = $state(null);
+  let landingAuthError = $state('');
 
   // Evaluasi Step Aktif
   let activeStepData = $derived(
@@ -80,18 +230,41 @@
     activeStepData ? activeStepData.lineIndex : -1
   );
 
+  let currentEndLineIndex = $derived(
+    activeStepData ? (activeStepData.endLineIndex ?? activeStepData.lineIndex) : -1
+  );
+
+  let currentFileFingerprint = $derived.by(() =>
+    computeSingleFileFingerprint(fileName || 'untitled', rawCode)
+  );
+
   let explanationTitle = $derived.by(() => {
-    if (isFinished) return 'SELESAI DIEKSEKUSI!';
+    if (isFinished) return 'SELESAI DIBEDAH!';
     if (!activeStepData) return 'SIAP MEMBEDAH KODE!';
+    if (activeStepData.blockTitle) return activeStepData.blockTitle;
     if (activeStepData.type === 'assign') return 'OPERASI VARIABEL';
     if (activeStepData.type === 'condition') return 'PERCABANGAN IF';
     if (activeStepData.type === 'output') return 'OUTPUT KONSOL';
-    return 'EKSEKUSI BARIS';
+    return 'EKSEKUSI BLOK';
   });
 
   let explanationText = $derived.by(() => {
-    if (isFinished) return 'Keren banget! Semua baris kode telah berhasil diproses sampai akhir! 🏆';
-    if (!activeStepData) return 'Klik tombol hijau di kanan untuk melihat bagaimana kodinganmu dieksekusi baris demi baris!';
+    if (isFinished) return 'Mantap! Semua fungsi & blok kode di file ini sudah selesai dibedah!';
+    if (!activeStepData) {
+      return 'Klik tombol hijau di kanan untuk membedah alur kode per fungsi & blok (penjelasan AI otomatis di-cache agar hemat token).';
+    }
+    const cachedBlock = aiBlockCache[currentFileFingerprint]?.[currentStep];
+    if (cachedBlock) return cachedBlock;
+
+    if (currentProjectAiResult?.functions?.length && activeStepData.blockTitle) {
+      const titleLower = activeStepData.blockTitle.toLowerCase();
+      const matchedFn = currentProjectAiResult.functions.find((fn) =>
+        titleLower.includes(fn.name.toLowerCase())
+      );
+      if (matchedFn) {
+        return matchedFn.runs_with ? `${matchedFn.role} (${matchedFn.runs_with})` : matchedFn.role;
+      }
+    }
     return activeStepData.explanation;
   });
 
@@ -173,7 +346,7 @@
     fileName = targetName;
     if (badge) fileBadge = badge;
     upsertWorkspaceFile(targetName, codeText);
-    executionTrace = buildUniversalTrace(codeText.split('\n'));
+    executionTrace = buildUniversalTrace(codeText.split('\n'), targetName);
     consoleAutoRunSignal += 1;
     resetVisualizer();
   }
@@ -181,6 +354,29 @@
   function resetVisualizer() {
     currentStep = -1;
     isFinished = false;
+  }
+
+  function startResizeConsole(event: PointerEvent) {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = consoleWidth;
+    isResizingConsole = true;
+
+    function onMove(ev: PointerEvent) {
+      const next = Math.max(260, Math.min(720, startWidth + (startX - ev.clientX)));
+      consoleWidth = next;
+    }
+
+    function onUp() {
+      isResizingConsole = false;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    }
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   }
 
   function handleSelectWorkspaceFile(fileId: string) {
@@ -286,6 +482,51 @@
     return null;
   }
 
+  function handleRenameWorkspaceNode(nodeId: string, rawNewName: string): string | null {
+    const newName = rawNewName.trim();
+    if (!newName) return 'Nama tidak boleh kosong';
+    if (/[\\/]/.test(newName)) return 'Nama tidak boleh mengandung / atau \\';
+
+    const target = workspaceNodes.find((n) => n.id === nodeId);
+    if (!target) return 'Item tidak ditemukan';
+    if (newName === target.name) return null;
+
+    const duplicate = workspaceNodes.some(
+      (n) =>
+        n.id !== nodeId &&
+        n.parentId === target.parentId &&
+        n.name.toLowerCase() === newName.toLowerCase()
+    );
+    if (duplicate) return 'Nama sudah digunakan di folder ini';
+
+    const oldPath = target.path;
+    const slashIdx = oldPath.lastIndexOf('/');
+    const parentPrefix = slashIdx >= 0 ? oldPath.slice(0, slashIdx + 1) : '';
+    const newPath = `${parentPrefix}${newName}`;
+
+    workspaceNodes = workspaceNodes.map((n) => {
+      if (n.id === nodeId) {
+        return { ...n, name: newName, path: newPath };
+      }
+      if (target.type === 'folder' && n.path.startsWith(`${oldPath}/`)) {
+        const suffix = n.path.slice(oldPath.length);
+        return { ...n, path: `${newPath}${suffix}` };
+      }
+      return n;
+    });
+
+    if (activeFileId) {
+      const updatedActive = workspaceNodes.find((n) => n.id === activeFileId);
+      if (updatedActive) {
+        fileName = updatedActive.path;
+        const detected = detectLanguageFromFileName(updatedActive.name);
+        if (detected) selectedLanguageId = detected.id;
+      }
+    }
+
+    return null;
+  }
+
   function handleDeleteWorkspaceNode(nodeId: string) {
     const toRemove = new Set<string>([nodeId]);
     let added = true;
@@ -316,9 +557,110 @@
   }
 
   async function handleOpenLocalFiles(files: FileList) {
-    for (const file of Array.from(files)) {
-      const content = await file.text();
-      initCode(content, file.name, 'File Lokal');
+    const fileArray = Array.from(files);
+    if (fileArray.length === 0) return;
+
+    const rawEntries = fileArray.map((file) => ({
+      file,
+      path: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
+    }));
+
+    const firstRel = rawEntries[0]?.path || '';
+    const inferredRoot = firstRel.includes('/') ? firstRel.split('/')[0] : null;
+    const { accepted, rejected, rootFolderName } = await validateAndReadFileList(rawEntries, inferredRoot);
+
+    if (rejected.length > 0) {
+      const preview = rejected
+        .slice(0, 4)
+        .map((r) => `• ${r.path} (${r.reason})`)
+        .join('\n');
+      const more = rejected.length > 4 ? `\n...dan ${rejected.length - 4} file lainnya.` : '';
+      window.alert(
+        `${rejected.length} file ditolak karena bukan file kode/teks yang aman:\n${preview}${more}`
+      );
+    }
+
+    if (accepted.length === 0) return;
+    handleImportLocalProject(accepted, rootFolderName || undefined);
+  }
+
+  function handleOpenProject(projectId: string) {
+    const proj = projects.find((p) => p.id === projectId);
+    if (!proj) return;
+    activeProjectId = proj.id;
+    workspaceNodes = proj.nodes.map((n) => ({ ...n }));
+    openTabIds = [...proj.openTabIds];
+
+    const fileNodes = workspaceNodes.filter((n) => n.type === 'file');
+    const targetFile =
+      fileNodes.find((f) => f.id === proj.activeFileId) || fileNodes[0] || null;
+
+    activeFileId = targetFile?.id ?? null;
+    recentFileIds = targetFile ? [targetFile.id] : [];
+    activeRepoLabel = proj.repoFullName || proj.name;
+    fileBadge = targetFile ? (proj.source === 'github' ? 'GitHub Repo' : 'Lokal') : 'Proyek Kosong';
+    fileName = targetFile?.path ?? '';
+    rawCode = targetFile?.content ?? '';
+    activeSampleKey = null;
+
+    if (targetFile) {
+      const detected = detectLanguageFromFileName(targetFile.name);
+      if (detected) selectedLanguageId = detected.id;
+    }
+
+    executionTrace = buildUniversalTrace(rawCode.split('\n'), fileName);
+    consoleAutoRunSignal += 1;
+    resetVisualizer();
+    activeView = 'lesson';
+  }
+
+  function handleCreateProject(rawName: string, langId: LanguageId, withFolder = true) {
+    const cleanInput = rawName.trim().replace(/[\\/]+/g, '-');
+    const lang = getLanguageById(langId);
+    const cleanName = cleanInput || `proyek-${lang.id}`;
+    const nodes: WorkspaceNode[] = [];
+
+    if (withFolder) {
+      nodes.push({
+        id: `folder:${cleanName}`,
+        name: cleanName,
+        path: cleanName,
+        type: 'folder',
+        parentId: null,
+        isExpanded: true
+      });
+    }
+
+    const newProj: ExCodeProject = {
+      id: `proj:local:${Date.now()}`,
+      name: cleanName,
+      source: 'local',
+      nodes,
+      openTabIds: [],
+      activeFileId: null,
+      updatedAt: Date.now()
+    };
+
+    projects = [newProj, ...projects];
+    handleOpenProject(newProj.id);
+  }
+
+  function handleMoveToTrash(projectId: string) {
+    projects = projects.map((p) => (p.id === projectId ? { ...p, trashed: true } : p));
+  }
+
+  function handleRestoreProject(projectId: string) {
+    projects = projects.map((p) => (p.id === projectId ? { ...p, trashed: false } : p));
+  }
+
+  function handleDeleteForever(projectId: string) {
+    projects = projects.filter((p) => p.id !== projectId);
+    if (aiAnalysisByProject[projectId]) {
+      const { [projectId]: _, ...rest } = aiAnalysisByProject;
+      aiAnalysisByProject = rest;
+    }
+    if (activeProjectId === projectId) {
+      activeProjectId = null;
     }
   }
 
@@ -329,7 +671,7 @@
         n.id === activeFileId ? { ...n, content: newCode } : n
       );
     }
-    const nextTrace = buildUniversalTrace(newCode.split('\n'));
+    const nextTrace = buildUniversalTrace(newCode.split('\n'), fileName);
     if (currentStep >= nextTrace.length) {
       currentStep = nextTrace.length - 1;
     }
@@ -356,11 +698,63 @@
     sound.playFanfare();
   }
 
+  async function ensureAiBlocksAroundStep(targetStep: number) {
+    if (!fileName || executionTrace.length === 0) return;
+    const key = currentFileFingerprint;
+    const windowSize = 10;
+    const windowStart = Math.max(0, Math.floor(targetStep / windowSize) * windowSize);
+    const windowEnd = Math.min(executionTrace.length, windowStart + windowSize);
+    const windowKey = `${key}:${windowStart}`;
+
+    const existing = aiBlockCache[key] ?? {};
+    const missingIndices: number[] = [];
+    for (let idx = windowStart; idx < windowEnd; idx++) {
+      if (!existing[idx]) missingIndices.push(idx);
+    }
+    if (missingIndices.length === 0 || inFlightAiBlocks.has(windowKey)) return;
+
+    inFlightAiBlocks.add(windowKey);
+    isExplainingBlocks = true;
+    try {
+      const lines = rawCode.split('\n');
+      const blocks = missingIndices.map((idx) => {
+        const step = executionTrace[idx];
+        const end = step.endLineIndex ?? step.lineIndex;
+        const snippet = lines.slice(step.lineIndex, Math.min(end + 1, step.lineIndex + 16)).join('\n').trim();
+        return {
+          index: idx,
+          title: step.blockTitle || `Blok ${idx + 1}`,
+          preview: snippet.slice(0, 500)
+        };
+      });
+      const explained = await explainBlocksWithGemini(fileName, blocks);
+      if (Object.keys(explained).length > 0) {
+        aiBlockCache = {
+          ...aiBlockCache,
+          [key]: {
+            ...(aiBlockCache[key] ?? {}),
+            ...explained
+          }
+        };
+      }
+    } catch {
+      // Fallback mulus ke penjelasan lokal bila API key belum ada / limit habis
+    } finally {
+      inFlightAiBlocks.delete(windowKey);
+      isExplainingBlocks = inFlightAiBlocks.size > 0;
+    }
+  }
+
   // Navigasi Step
   function handleNextStep() {
     if (isFinished) {
       resetVisualizer();
       return;
+    }
+
+    const nextIdx = currentStep + 1;
+    if (nextIdx < executionTrace.length) {
+      void ensureAiBlocksAroundStep(nextIdx);
     }
 
     if (currentStep < executionTrace.length - 1) {
@@ -388,10 +782,193 @@
   }
 
   function handleFileFromGithub(fullName: string, filePath: string, code: string) {
-    activeRepoLabel = fullName;
-    activeSampleKey = null;
-    initCode(code, filePath, 'GitHub Repo');
-    activeView = 'lesson';
+    const cleanPath = filePath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const fileNameOnly = cleanPath.split('/').pop() || cleanPath;
+    const fileId = `file:${cleanPath}`;
+    const newProj: ExCodeProject = {
+      id: `proj:gh:${fullName}:${cleanPath}`,
+      name: `${fullName.split('/').pop() || fullName}/${fileNameOnly}`,
+      source: 'github',
+      repoFullName: fullName,
+      nodes: [
+        {
+          id: fileId,
+          name: fileNameOnly,
+          path: cleanPath,
+          type: 'file',
+          parentId: null,
+          content: code
+        }
+      ],
+      openTabIds: [fileId],
+      activeFileId: fileId,
+      updatedAt: Date.now()
+    };
+
+    projects = [newProj, ...projects.filter((p) => p.id !== newProj.id)];
+    handleOpenProject(newProj.id);
+  }
+
+  function buildTreeNodesFromFiles(files: Array<{ path: string; content: string }>): {
+    nodes: WorkspaceNode[];
+    entryNode: WorkspaceNode;
+  } | null {
+    if (files.length === 0) return null;
+
+    const nodes: WorkspaceNode[] = [];
+    const seenFolders = new Set<string>();
+
+    const sorted = [...files].sort((a, b) => a.path.localeCompare(b.path));
+    for (const file of sorted) {
+      const cleanPath = file.path.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      if (!cleanPath) continue;
+      const parts = cleanPath.split('/').filter(Boolean);
+      const name = parts[parts.length - 1];
+      let parentId: string | null = null;
+      let builtPath = '';
+
+      for (let i = 0; i < parts.length - 1; i++) {
+        const seg = parts[i];
+        builtPath = builtPath ? `${builtPath}/${seg}` : seg;
+        const folderId = `folder:${builtPath}`;
+        if (!seenFolders.has(folderId)) {
+          seenFolders.add(folderId);
+          nodes.push({
+            id: folderId,
+            name: seg,
+            path: builtPath,
+            type: 'folder',
+            parentId,
+            isExpanded: i === 0
+          });
+        }
+        parentId = folderId;
+      }
+
+      nodes.push({
+        id: `file:${cleanPath}`,
+        name,
+        path: cleanPath,
+        type: 'file',
+        parentId,
+        content: file.content
+      });
+    }
+
+    const fileNodes = nodes.filter((n) => n.type === 'file');
+    if (fileNodes.length === 0) return null;
+
+    const preferredNames = [
+      'src/app.svelte',
+      'src/main.ts',
+      'src/index.ts',
+      'src/index.js',
+      'main.go',
+      'index.html',
+      'index.js',
+      'app.py',
+      'main.py',
+      'index.php',
+      'readme.md'
+    ];
+    const entryNode =
+      fileNodes.find((n) => preferredNames.includes(n.path.toLowerCase())) ||
+      fileNodes.find((n) => /\.(js|ts|py|php|go|java|cpp|svelte|html)$/i.test(n.name)) ||
+      fileNodes[0];
+
+    let cursorParent = entryNode.parentId;
+    while (cursorParent) {
+      const parentFolder = nodes.find((n) => n.id === cursorParent);
+      if (!parentFolder) break;
+      parentFolder.isExpanded = true;
+      cursorParent = parentFolder.parentId;
+    }
+
+    return { nodes, entryNode };
+  }
+
+  async function runAiAnalysis(mode: 'repo' | 'file', targetProject?: ExCodeProject) {
+    const proj = targetProject ?? projects.find((p) => p.id === activeProjectId) ?? null;
+    const projId = proj?.id ?? 'default';
+    const targetNodes = proj?.nodes ?? workspaceNodes;
+    const targetFingerprint = computeProjectLogicFingerprint(targetNodes);
+    aiLoading = true;
+    aiError = '';
+    try {
+      const files = targetNodes
+        .filter((n) => n.type === 'file' && (n.content ?? '').trim() !== '')
+        .map((n) => ({ path: n.path, content: n.content ?? '' }));
+
+      const result = await analyzeCodeWithGemini({
+        mode,
+        project_name: proj?.name || activeRepoLabel || 'ExCode Project',
+        active_file: fileName,
+        code: mode === 'file' ? rawCode : undefined,
+        files: mode === 'repo' ? files : files.slice(0, 8)
+      });
+      aiAnalysisByProject = {
+        ...aiAnalysisByProject,
+        [projId]: {
+          ...result,
+          analyzed_fingerprint:
+            mode === 'repo'
+              ? targetFingerprint
+              : (aiAnalysisByProject[projId]?.analyzed_fingerprint ?? targetFingerprint)
+        }
+      };
+    } catch (err) {
+      aiError = err instanceof Error ? err.message : String(err);
+    } finally {
+      aiLoading = false;
+    }
+  }
+
+  function handleImportLocalProject(files: ValidatedLocalFile[], projectName?: string) {
+    const built = buildTreeNodesFromFiles(files);
+    if (!built) return;
+
+    const fileCount = built.nodes.filter((n) => n.type === 'file').length;
+    const fallbackName =
+      fileCount === 1 ? built.entryNode.name : `${built.entryNode.name} (+${fileCount - 1})`;
+
+    const newProj: ExCodeProject = {
+      id: `proj:local:${Date.now()}`,
+      name: projectName || fallbackName,
+      source: 'local',
+      nodes: built.nodes,
+      openTabIds: [built.entryNode.id],
+      activeFileId: built.entryNode.id,
+      updatedAt: Date.now()
+    };
+
+    projects = [newProj, ...projects];
+    handleOpenProject(newProj.id);
+    if (fileCount > 1) {
+      consolePanelTab = 'ai';
+      void runAiAnalysis('repo', newProj);
+    }
+  }
+
+  function handleImportFullRepo(fullName: string, files: ImportedRepoFile[]) {
+    const built = buildTreeNodesFromFiles(files);
+    if (!built) return;
+
+    const repoShortName = fullName.split('/').pop() || fullName;
+    const newProj: ExCodeProject = {
+      id: `proj:gh:${fullName}`,
+      name: repoShortName,
+      source: 'github',
+      repoFullName: fullName,
+      nodes: built.nodes,
+      openTabIds: [built.entryNode.id],
+      activeFileId: built.entryNode.id,
+      updatedAt: Date.now()
+    };
+
+    projects = [newProj, ...projects.filter((p) => p.id !== newProj.id)];
+    handleOpenProject(newProj.id);
+    consolePanelTab = 'ai';
+    void runAiAnalysis('repo', newProj);
   }
 
   function formatAuthError(code: string): string {
@@ -401,58 +978,182 @@
     return `Login GitHub gagal (${code}). Silakan coba lagi.`;
   }
 
-  // Lifecycle
-  onMount(async () => {
-    const params = new URLSearchParams(window.location.search);
-    const connected = params.get('github_connected') === '1';
-    const authErr = params.get('github_auth_error');
-
-    if (connected || authErr) {
-      window.history.replaceState({}, '', window.location.pathname);
-    }
-
-    if (authErr) {
-      githubAuthError = formatAuthError(authErr);
-      isGithubModalOpen = true;
-    }
-
+  async function handleLandingGoogleLogin() {
+    landingAuthLoading = 'google';
+    landingAuthError = '';
     try {
-      githubUser = await fetchGithubAuthStatus();
-      if (githubUser) {
+      appUser = await loginWithGoogle();
+      activeView = 'home';
+    } catch (err: any) {
+      landingAuthError = formatFirebaseAuthError(err);
+    } finally {
+      landingAuthLoading = null;
+    }
+  }
+
+  async function handleLandingGithubLogin() {
+    landingAuthLoading = 'github';
+    landingAuthError = '';
+    try {
+      const res = await loginWithGithubFirebase();
+      appUser = res.appUser;
+      if (res.githubUser) {
+        githubUser = res.githubUser;
+      }
+      activeView = 'home';
+    } catch (err: any) {
+      landingAuthError = formatFirebaseAuthError(err);
+    } finally {
+      landingAuthLoading = null;
+    }
+  }
+
+  async function handleLogoutAll() {
+    await logoutAllAuth();
+    appUser = null;
+    githubUser = null;
+    githubAuthError = '';
+    activeView = 'landing';
+  }
+
+  // Lifecycle
+  onMount(() => {
+    if (activeView === 'lesson' && activeProjectId) {
+      handleOpenProject(activeProjectId);
+    }
+
+    const unsubscribe = subscribeAuthState((user) => {
+      appUser = user;
+      if (user && activeView === 'landing') {
         activeView = 'home';
       }
-      if (connected && githubUser) {
-        githubAuthError = '';
-        activeView = 'home';
-        isGithubModalOpen = true;
+    });
+
+    (async () => {
+      const params = new URLSearchParams(window.location.search);
+      const connected = params.get('github_connected') === '1';
+      const authErr = params.get('github_auth_error');
+
+      if (connected || authErr) {
+        window.history.replaceState({}, '', window.location.pathname);
       }
+
+      if (authErr) {
+        githubAuthError = formatAuthError(authErr);
+        activeView = 'home';
+        homeTab = 'repos';
+      }
+
+      try {
+        githubUser = await fetchGithubAuthStatus();
+        if (githubUser && activeView === 'landing') {
+          activeView = 'home';
+        }
+        if (connected && githubUser) {
+          githubAuthError = '';
+          activeView = 'home';
+          homeTab = 'repos';
+        }
+      } catch {
+        githubUser = null;
+      }
+    })();
+
+    return () => {
+      unsubscribe();
+    };
+  });
+
+  $effect(() => {
+    executionTrace = buildUniversalTrace(rawLines, fileName);
+  });
+
+  $effect(() => {
+    const projId = activeProjectId;
+    if (!projId) return;
+    const currentNodes = workspaceNodes;
+    const currentTabs = openTabIds;
+    const currentActive = activeFileId;
+    untrack(() => {
+      projects = projects.map((p) =>
+        p.id === projId
+          ? {
+              ...p,
+              nodes: currentNodes,
+              openTabIds: currentTabs,
+              activeFileId: currentActive,
+              updatedAt: Date.now()
+            }
+          : p
+      );
+    });
+  });
+
+  $effect(() => {
+    try {
+      localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(projects));
     } catch {
-      githubUser = null;
+      // Abaikan jika melebihi kuota localStorage
     }
   });
 
   $effect(() => {
-    executionTrace = buildUniversalTrace(rawLines);
+    try {
+      localStorage.setItem(AI_STORAGE_KEY, JSON.stringify(aiAnalysisByProject));
+    } catch {
+      // Abaikan jika melebihi kuota localStorage
+    }
+  });
+
+  $effect(() => {
+    try {
+      localStorage.setItem(AI_BLOCKS_STORAGE_KEY, JSON.stringify(aiBlockCache));
+    } catch {
+      // Abaikan jika melebihi kuota localStorage
+    }
+  });
+
+  $effect(() => {
+    try {
+      if (activeView === 'landing') {
+        sessionStorage.removeItem(NAV_STORAGE_KEY);
+      } else {
+        sessionStorage.setItem(
+          NAV_STORAGE_KEY,
+          JSON.stringify({ activeView, homeTab, activeProjectId, consolePanelTab })
+        );
+      }
+    } catch {
+      // Abaikan jika sessionStorage tidak tersedia
+    }
   });
 </script>
 
 {#if activeView === 'landing'}
   <LandingPage
-    onGetStarted={() => (activeView = 'home')}
-    onLoginGithub={() => {
-      window.location.href = getGithubLoginUrl();
+    authLoading={landingAuthLoading}
+    authError={landingAuthError}
+    onGetStarted={() => {
+      homeTab = 'learn';
+      activeView = 'home';
     }}
+    onLoginGoogle={handleLandingGoogleLogin}
+    onLoginGithub={handleLandingGithubLogin}
     onOpenRepoModal={() => {
       githubAuthError = '';
-      isGithubModalOpen = true;
+      homeTab = 'repos';
+      activeView = 'home';
     }}
   />
 {:else if activeView === 'home'}
   <LearnHome
+    bind:activeTab={homeTab}
     {activeRepoLabel}
     {fileName}
-    {fileBadge}
+    fileBadge={activeLanguage.label}
+    {appUser}
     {githubUser}
+    {githubAuthError}
     {xp}
     {hearts}
     {streak}
@@ -460,27 +1161,57 @@
     {correctQuizzes}
     {completedSamples}
     {chestClaimed}
+    {projects}
+    {activeProjectId}
     onStartSample={handleStartSampleLesson}
-    onOpenVisualizer={() => (activeView = 'lesson')}
-    onOpenGithub={() => {
-      githubAuthError = '';
-      isGithubModalOpen = true;
+    onOpenVisualizer={() => {
+      homeTab = 'workspace';
+      activeView = 'home';
     }}
+    onOpenProject={handleOpenProject}
+    onCreateProject={handleCreateProject}
+    onOpenLocalFiles={handleOpenLocalFiles}
+    onImportLocalProject={handleImportLocalProject}
+    onMoveToTrash={handleMoveToTrash}
+    onRestoreProject={handleRestoreProject}
+    onDeleteForever={handleDeleteForever}
+    onAuthChange={async (user) => {
+      githubUser = user;
+      githubAuthError = '';
+      if (!user) {
+        if (appUser?.provider === 'github' || !appUser) {
+          await logoutAllAuth();
+          appUser = null;
+          homeTab = 'learn';
+          activeView = 'landing';
+        }
+      }
+    }}
+    onSelectFile={handleFileFromGithub}
+    onImportFullRepo={handleImportFullRepo}
+    onLogout={handleLogoutAll}
     onClaimChest={handleClaimChest}
   />
 {:else}
-  <div class="min-h-screen flex flex-col justify-between bg-[#ffffff] text-[#3c3c3c]">
+  <div class="h-screen flex flex-col justify-between bg-[#f8fafc] text-[#3c3c3c] overflow-hidden {isResizingConsole ? 'select-none' : ''}">
     <!-- Header Bar -->
     <Header 
       {currentStep}
       totalSteps={executionTrace.length}
-      onBackHome={() => (activeView = 'home')}
+      onBackHub={() => {
+        homeTab = 'workspace';
+        activeView = 'home';
+      }}
+      onBackHome={() => {
+        homeTab = 'learn';
+        activeView = 'home';
+      }}
       onReset={resetVisualizer}
     />
 
-    <!-- Main Content: Editor Kiri (Diperbesar) + Console Kanan (Bisa Ditutup) -->
-    <main class="max-w-[1600px] w-full mx-auto px-3 sm:px-5 py-3 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-      <div class="{isConsoleOpen ? 'lg:col-span-8' : 'lg:col-span-12'} flex flex-col min-w-0">
+    <!-- Main Content: Editor Kiri + Divider Geser + Console Kanan (Full-Bleed) -->
+    <main class="w-full flex-1 min-h-0 flex flex-col lg:flex-row gap-0 items-stretch overflow-hidden bg-white">
+      <div class="flex-1 min-w-0 min-h-0 flex flex-col">
         <CodeViewer 
           nodes={workspaceNodes}
           {openTabIds}
@@ -488,15 +1219,16 @@
           {activeFileId}
           {rawLines}
           {currentLineIndex}
-          {selectedLanguageId}
+          {currentEndLineIndex}
+          detectedLanguage={activeLanguage}
           {isConsoleOpen}
           onToggleConsole={() => (isConsoleOpen = !isConsoleOpen)}
-          onSelectLanguage={handleSelectLanguage}
           onSelectFile={handleSelectWorkspaceFile}
           onCloseTab={handleCloseWorkspaceTab}
           onToggleFolder={handleToggleWorkspaceFolder}
           onCreateFile={(name, parentId) => createWorkspaceEntry(name, parentId, 'file')}
           onCreateFolder={(name, parentId) => createWorkspaceEntry(name, parentId, 'folder')}
+          onRenameNode={handleRenameWorkspaceNode}
           onDeleteNode={handleDeleteWorkspaceNode}
           onOpenLocalFiles={handleOpenLocalFiles}
           onUpdateCode={handleUpdateWorkspaceCode}
@@ -504,12 +1236,34 @@
       </div>
 
       {#if isConsoleOpen}
-        <div class="lg:col-span-4 flex flex-col min-w-0">
+        <!-- Handle Tarik Lebar Console (Desktop) -->
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Ubah ukuran panel console"
+          onpointerdown={startResizeConsole}
+          title="Tarik kiri / kanan untuk memperbesar atau memperkecil Console"
+          class="hidden lg:flex w-1.5 cursor-col-resize items-center justify-center shrink-0 border-x border-gray-200 transition-colors {isResizingConsole ? 'bg-[#ddf4ff]' : 'bg-gray-100 hover:bg-[#ddf4ff]'}"
+        >
+          <div class="w-0.5 h-10 rounded-full transition-colors {isResizingConsole ? 'bg-[#1cb0f6]' : 'bg-gray-300'}"></div>
+        </div>
+
+        <div
+          class="w-full lg:w-(--console-w) shrink-0 min-w-0 min-h-0 flex flex-col"
+          style="--console-w: {consoleWidth}px;"
+        >
           <OneCompilerConsole
             {fileName}
             code={rawCode}
             language={activeLanguage}
             autoRunSignal={consoleAutoRunSignal}
+            bind:activePanelTab={consolePanelTab}
+            aiResult={currentProjectAiResult}
+            {aiLoading}
+            {aiError}
+            {canReanalyzeProject}
+            onAnalyzeFile={() => void runAiAnalysis('file')}
+            onAnalyzeProject={() => void runAiAnalysis('repo')}
             onClose={() => (isConsoleOpen = false)}
           />
         </div>
@@ -523,28 +1277,9 @@
       canGoPrev={currentStep >= 0}
       canGoNext={true}
       {isFinished}
+      isExplaining={isExplainingBlocks && !aiBlockCache[currentFileFingerprint]?.[currentStep]}
       onPrev={handlePrevStep}
       onNext={handleNextStep}
     />
   </div>
 {/if}
-
-<!-- Modal Pilih GitHub Repo -->
-<GithubModal 
-  isOpen={isGithubModalOpen}
-  {githubUser}
-  authError={githubAuthError}
-  onClose={() => isGithubModalOpen = false}
-  onAuthChange={(user) => {
-    githubUser = user;
-    githubAuthError = '';
-    if (!user) {
-      activeView = 'landing';
-    }
-  }}
-  onSelectFile={handleFileFromGithub}
-  onSelectDemoSample={(key, path) => {
-    handleLoadSample(key, path);
-    activeView = 'lesson';
-  }}
-/>

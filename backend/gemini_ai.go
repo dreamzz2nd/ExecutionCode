@@ -139,11 +139,9 @@ func callGeminiWithFallback(
 ) (geminiGenerateResponse, string, int, error) {
 	candidates := []string{primaryModel}
 	if strings.TrimSpace(os.Getenv("GEMINI_API_URL")) == "" {
-		for _, fb := range []string{"gemini-2.5-flash-lite", "gemini-2.0-flash"} {
-			if fb != primaryModel {
-				candidates = append(candidates, fb)
-			}
-		}
+		// Retry model utama sekali setelah jeda singkat jika kena high demand (503),
+		// lalu coba model generasi baru lain jika tersedia.
+		candidates = append(candidates, primaryModel, "gemini-3.5-flash")
 	}
 
 	var lastResp geminiGenerateResponse
@@ -151,6 +149,13 @@ func callGeminiWithFallback(
 	var lastModel string
 
 	for idx, model := range candidates {
+		if idx > 0 {
+			select {
+			case <-time.After(1200 * time.Millisecond):
+			case <-r.Context().Done():
+				return lastResp, lastModel, http.StatusGatewayTimeout, r.Context().Err()
+			}
+		}
 		lastModel = model
 		endpoint := resolveGeminiEndpoint(model, apiKey)
 		upstreamReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
@@ -169,7 +174,6 @@ func callGeminiWithFallback(
 
 		respBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 		resp.Body.Close()
-		lastStatus = resp.StatusCode
 		if readErr != nil {
 			if idx == len(candidates)-1 {
 				return geminiGenerateResponse{}, model, http.StatusBadGateway, readErr
@@ -184,7 +188,6 @@ func callGeminiWithFallback(
 			}
 			continue
 		}
-		lastResp = gResp
 
 		if resp.StatusCode < 400 && gResp.Error == nil {
 			return gResp, model, resp.StatusCode, nil
@@ -194,6 +197,16 @@ func callGeminiWithFallback(
 		if gResp.Error != nil {
 			errMsg = strings.ToLower(gResp.Error.Message)
 		}
+
+		// Jangan timpa error transient (503 high demand) dengan error "no longer available" dari model fallback
+		isUnavailableForNew := strings.Contains(errMsg, "no longer available") || resp.StatusCode == http.StatusNotFound
+		if idx > 0 && isUnavailableForNew && lastStatus != 0 {
+			continue
+		}
+
+		lastResp = gResp
+		lastStatus = resp.StatusCode
+
 		isTransient := resp.StatusCode == http.StatusServiceUnavailable ||
 			resp.StatusCode == http.StatusTooManyRequests ||
 			strings.Contains(errMsg, "high demand") ||
@@ -201,7 +214,7 @@ func callGeminiWithFallback(
 			strings.Contains(errMsg, "overloaded")
 
 		if !isTransient || idx == len(candidates)-1 {
-			return gResp, model, resp.StatusCode, nil
+			return lastResp, model, lastStatus, nil
 		}
 	}
 

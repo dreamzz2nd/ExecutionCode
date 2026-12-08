@@ -1189,6 +1189,8 @@
     }}
     onSelectFile={handleFileFromGithub}
     onImportFullRepo={handleImportFullRepo}
+    onLoginGoogle={handleLandingGoogleLogin}
+    onLoginGithub={handleLandingGithubLogin}
     onLogout={handleLogoutAll}
     onClaimChest={handleClaimChest}
   />

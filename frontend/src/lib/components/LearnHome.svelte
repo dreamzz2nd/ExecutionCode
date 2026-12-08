@@ -45,6 +45,8 @@
     onAuthChange: (user: GithubUser | null) => void;
     onSelectFile: (repoName: string, filePath: string, code: string) => void;
     onImportFullRepo: (repoName: string, files: ImportedRepoFile[]) => void;
+    onLoginGoogle?: () => void;
+    onLoginGithub?: () => void;
     onLogout?: () => void;
     onClaimChest: () => void;
   }
@@ -78,6 +80,8 @@
     onAuthChange,
     onSelectFile,
     onImportFullRepo,
+    onLoginGoogle,
+    onLoginGithub,
     onLogout,
     onClaimChest
   }: Props = $props();
@@ -95,6 +99,8 @@
       activeTab = 'workspace';
     }
   });
+
+  const isLoggedIn = $derived(Boolean(appUser || githubUser));
 
   const primaryAccount = $derived.by(() => {
     if (appUser) {
@@ -166,25 +172,27 @@
         <span>Bedah Kode</span>
       </button>
 
-      <button
-        onclick={() => (activeTab = 'leaderboard')}
-        class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'leaderboard'
-          ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
-          : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
-      >
-        <img src={iconMedal} alt="" class="w-8 h-8 object-contain shrink-0" />
-        <span>Papan Skor</span>
-      </button>
+      {#if isLoggedIn}
+        <button
+          onclick={() => (activeTab = 'leaderboard')}
+          class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'leaderboard'
+            ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
+            : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
+        >
+          <img src={iconMedal} alt="" class="w-8 h-8 object-contain shrink-0" />
+          <span>Papan Skor</span>
+        </button>
 
-      <button
-        onclick={() => (activeTab = 'quests')}
-        class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'quests'
-          ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
-          : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
-      >
-        <img src={iconMountain} alt="" class="w-8 h-8 object-contain shrink-0" />
-        <span>Misi</span>
-      </button>
+        <button
+          onclick={() => (activeTab = 'quests')}
+          class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'quests'
+            ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
+            : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
+        >
+          <img src={iconMountain} alt="" class="w-8 h-8 object-contain shrink-0" />
+          <span>Misi</span>
+        </button>
+      {/if}
 
       <button
         onclick={() => (activeTab = 'profile')}
@@ -254,13 +262,13 @@
   <main class="flex-1 min-w-0 px-4 sm:px-8 py-6 flex justify-center">
     <div class="w-full {activeTab === 'workspace' ? (isImportRepoView ? 'max-w-[760px]' : 'max-w-5xl') : 'max-w-[580px]'}">
       {#if activeTab === 'learn'}
-        <!-- Unit Banner Hijau Ala Duolingo -->
-        <div class="bg-[#58cc02] border-b-4 border-[#58a700] text-white rounded-2xl px-6 py-5 flex items-center justify-between gap-4 mb-10 shadow-xs">
+        <!-- Unit Banner Hijau Ala Duolingo (Abu-abu jika belum login) -->
+        <div class="{isLoggedIn ? 'bg-[#58cc02] border-b-4 border-[#58a700] text-white' : 'bg-gray-200 border-b-4 border-gray-300 text-gray-500'} rounded-2xl px-6 py-5 flex items-center justify-between gap-4 mb-10 shadow-xs">
           <div class="min-w-0">
-            <div class="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-white/85 mb-1">
+            <div class="flex items-center gap-2 text-xs font-black uppercase tracking-wider {isLoggedIn ? 'text-white/85' : 'text-gray-400'} mb-1">
               <span>← BAGIAN 1, UNIT 1</span>
               {#if activeRepoLabel !== 'Pilih Repo GitHub'}
-                <span class="bg-white/20 px-2 py-0.5 rounded-full truncate max-w-[160px]">{activeRepoLabel}</span>
+                <span class="{isLoggedIn ? 'bg-white/20' : 'bg-gray-300/70'} px-2 py-0.5 rounded-full truncate max-w-[160px]">{activeRepoLabel}</span>
               {/if}
             </div>
             <h1 class="text-xl sm:text-2xl font-black leading-tight">
@@ -270,7 +278,9 @@
 
           <button
             onclick={onOpenVisualizer}
-            class="bg-[#58cc02] hover:bg-[#61e002] border-2 border-[#46a302] border-b-4 rounded-2xl px-4 py-3 text-xs font-black uppercase tracking-wide flex items-center gap-2 text-white shrink-0 cursor-pointer active:translate-y-0.5 transition-all"
+            class="{isLoggedIn
+              ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white'
+              : 'bg-gray-300/80 hover:bg-gray-300 border-gray-400/50 text-gray-600'} border-2 border-b-4 rounded-2xl px-4 py-3 text-xs font-black uppercase tracking-wide flex items-center gap-2 shrink-0 cursor-pointer active:translate-y-0.5 transition-all"
           >
             <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
@@ -283,49 +293,63 @@
         <div class="relative flex flex-col items-center gap-7 py-4">
           <!-- Node 1 (Aktif - JS Checkout) -->
           <div class="relative flex flex-col items-center">
-            <div class="mb-3 bg-white border-2 border-gray-200 shadow-xs rounded-xl px-4 py-1.5 text-xs font-black uppercase tracking-wider text-[#58cc02] animate-bounce relative">
-              MULAI
-              <span class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 bg-white border-r-2 border-b-2 border-gray-200 rotate-45"></span>
-            </div>
+            {#if isLoggedIn}
+              <div class="mb-3 bg-white border-2 border-gray-200 shadow-xs rounded-xl px-4 py-1.5 text-xs font-black uppercase tracking-wider text-[#58cc02] animate-bounce relative">
+                MULAI
+                <span class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 bg-white border-r-2 border-b-2 border-gray-200 rotate-45"></span>
+              </div>
+            {:else}
+              <div class="mb-3 bg-gray-100 border-2 border-gray-200 rounded-xl px-3.5 py-1 text-[11px] font-black uppercase tracking-wider text-gray-400">
+                Login untuk mulai
+              </div>
+            {/if}
 
             <div class="relative flex items-center justify-center">
               <!-- Cincin Progres Luar -->
               <svg class="w-28 h-28 -rotate-90" viewBox="0 0 100 100">
                 <circle cx="50" cy="50" r="44" fill="none" stroke="#e5e5e5" stroke-width="7" />
-                <circle
-                  cx="50"
-                  cy="50"
-                  r="44"
-                  fill="none"
-                  stroke="#58cc02"
-                  stroke-width="7"
-                  stroke-linecap="round"
-                  stroke-dasharray="276"
-                  stroke-dashoffset={isSampleDone('js') ? '0' : '185'}
-                />
+                {#if isLoggedIn}
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="44"
+                    fill="none"
+                    stroke="#58cc02"
+                    stroke-width="7"
+                    stroke-linecap="round"
+                    stroke-dasharray="276"
+                    stroke-dashoffset={isSampleDone('js') ? '0' : '185'}
+                  />
+                {/if}
               </svg>
 
               <button
-                onclick={() => onStartSample('js')}
-                title="Mulai: checkoutController.js (JavaScript)"
-                class="absolute w-20 h-20 rounded-full bg-[#58cc02] hover:bg-[#61e002] border-b-[6px] border-[#46a302] flex items-center justify-center text-white cursor-pointer active:translate-y-1 active:border-b-0 transition-all shadow-sm"
+                onclick={() => isLoggedIn && onStartSample('js')}
+                disabled={!isLoggedIn}
+                title={isLoggedIn ? 'Mulai: checkoutController.js (JavaScript)' : 'Login dulu untuk memulai pelajaran'}
+                class="absolute w-20 h-20 rounded-full border-b-[6px] flex items-center justify-center transition-all shadow-sm {isLoggedIn
+                  ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
+                  : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
               >
                 <svg class="w-10 h-10" fill="currentColor" viewBox="0 0 24 24">
                   <path d="M12 2.5l2.9 6.26L21.8 9.6l-5 4.87L18 21.3 12 18l-6 3.3 1.2-6.83-5-4.87 6.9-.84L12 2.5z" />
                 </svg>
               </button>
             </div>
-            <span class="mt-2 text-xs font-black text-gray-500">1. Variabel & Diskon (JS)</span>
+            <span class="mt-2 text-xs font-black {isLoggedIn ? 'text-gray-500' : 'text-gray-400'}">1. Variabel & Diskon (JS)</span>
           </div>
 
           <!-- Node 2 (PHP Percabangan) -->
           <div class="flex flex-col items-center -translate-x-12 sm:-translate-x-16">
             <button
-              onclick={() => onStartSample('php')}
-              title="Bedah: AbsensiController.php (PHP)"
-              class="w-[74px] h-[74px] rounded-full flex items-center justify-center cursor-pointer active:translate-y-1 active:border-b-0 transition-all {isSampleDone('php')
-                ? 'bg-[#58cc02] hover:bg-[#61e002] border-b-[6px] border-[#46a302] text-white'
-                : 'bg-[#f0f0f0] hover:bg-[#e7e7e7] border-b-[6px] border-[#cfcfcf] text-gray-400 hover:text-gray-600'}"
+              onclick={() => isLoggedIn && onStartSample('php')}
+              disabled={!isLoggedIn}
+              title={isLoggedIn ? 'Bedah: AbsensiController.php (PHP)' : 'Login dulu untuk memulai pelajaran'}
+              class="w-[74px] h-[74px] rounded-full flex items-center justify-center border-b-[6px] transition-all {isLoggedIn
+                ? isSampleDone('php')
+                  ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
+                  : 'bg-[#f0f0f0] hover:bg-[#e7e7e7] border-[#cfcfcf] text-gray-400 hover:text-gray-600 cursor-pointer active:translate-y-1 active:border-b-0'
+                : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
             >
               <svg class="w-9 h-9" fill="currentColor" viewBox="0 0 24 24">
                 <path d="M12 2.5l2.9 6.26L21.8 9.6l-5 4.87L18 21.3 12 18l-6 3.3 1.2-6.83-5-4.87 6.9-.84L12 2.5z" />
@@ -338,12 +362,14 @@
           <div class="relative w-full flex items-center justify-center">
             <div class="flex flex-col items-center -translate-x-20 sm:-translate-x-24">
               <button
-                onclick={onClaimChest}
-                disabled={chestClaimed}
-                title={chestClaimed ? 'Bonus XP sudah diklaim!' : 'Klaim Bonus +25 XP'}
-                class="w-[76px] h-[68px] rounded-2xl flex items-center justify-center transition-all cursor-pointer {chestClaimed
-                  ? 'bg-gray-100 border-2 border-gray-200 text-gray-400 cursor-default'
-                  : 'bg-[#ffc800] hover:bg-[#ffd433] border-b-[6px] border-[#e5a400] text-white active:translate-y-1 active:border-b-0'}"
+                onclick={() => isLoggedIn && onClaimChest()}
+                disabled={!isLoggedIn || chestClaimed}
+                title={!isLoggedIn ? 'Login dulu untuk klaim bonus XP' : chestClaimed ? 'Bonus XP sudah diklaim!' : 'Klaim Bonus +25 XP'}
+                class="w-[76px] h-[68px] rounded-2xl flex items-center justify-center transition-all {!isLoggedIn
+                  ? 'bg-[#e5e5e5] border-b-[6px] border-[#cfcfcf] text-gray-400 cursor-not-allowed'
+                  : chestClaimed
+                    ? 'bg-gray-100 border-2 border-gray-200 text-gray-400 cursor-default'
+                    : 'bg-[#ffc800] hover:bg-[#ffd433] border-b-[6px] border-[#e5a400] text-white cursor-pointer active:translate-y-1 active:border-b-0'}"
               >
                 {#if chestClaimed}
                   <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24">
@@ -355,7 +381,7 @@
                   </svg>
                 {/if}
               </button>
-              <span class="mt-1.5 text-[11px] font-black {chestClaimed ? 'text-gray-400' : 'text-amber-600'}">
+              <span class="mt-1.5 text-[11px] font-black {!isLoggedIn || chestClaimed ? 'text-gray-400' : 'text-amber-600'}">
                 {chestClaimed ? 'Sudah Diklaim' : '+25 XP Bonus'}
               </span>
             </div>
@@ -364,11 +390,14 @@
           <!-- Node 3 (Python) -->
           <div class="flex flex-col items-center -translate-x-10 sm:-translate-x-14">
             <button
-              onclick={() => onStartSample('python')}
-              title="Bedah: hitung_xp.py (Python)"
-              class="w-[74px] h-[74px] rounded-full flex items-center justify-center cursor-pointer active:translate-y-1 active:border-b-0 transition-all {isSampleDone('python')
-                ? 'bg-[#58cc02] hover:bg-[#61e002] border-b-[6px] border-[#46a302] text-white'
-                : 'bg-[#f0f0f0] hover:bg-[#e7e7e7] border-b-[6px] border-[#cfcfcf] text-gray-400 hover:text-gray-600'}"
+              onclick={() => isLoggedIn && onStartSample('python')}
+              disabled={!isLoggedIn}
+              title={isLoggedIn ? 'Bedah: hitung_xp.py (Python)' : 'Login dulu untuk memulai pelajaran'}
+              class="w-[74px] h-[74px] rounded-full flex items-center justify-center border-b-[6px] transition-all {isLoggedIn
+                ? isSampleDone('python')
+                  ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
+                  : 'bg-[#f0f0f0] hover:bg-[#e7e7e7] border-[#cfcfcf] text-gray-400 hover:text-gray-600 cursor-pointer active:translate-y-1 active:border-b-0'
+                : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
             >
               <svg class="w-9 h-9" fill="currentColor" viewBox="0 0 24 24">
                 <path d="M12 2.5l2.9 6.26L21.8 9.6l-5 4.87L18 21.3 12 18l-6 3.3 1.2-6.83-5-4.87 6.9-.84L12 2.5z" />
@@ -380,15 +409,18 @@
           <!-- Node 4 (Import Repo GitHub Sendiri) -->
           <div class="flex flex-col items-center">
             <button
-              onclick={openWorkspaceImportRepo}
-              title="Bedah Repo GitHub Sendiri (Public / Private)"
-              class="w-[78px] h-[78px] rounded-full bg-[#1cb0f6] hover:bg-[#2fc0ff] border-b-[6px] border-[#1899d6] flex items-center justify-center text-white cursor-pointer active:translate-y-1 active:border-b-0 transition-all shadow-sm"
+              onclick={() => isLoggedIn && openWorkspaceImportRepo()}
+              disabled={!isLoggedIn}
+              title={isLoggedIn ? 'Bedah Repo GitHub Sendiri (Public / Private)' : 'Login dulu untuk import repo GitHub'}
+              class="w-[78px] h-[78px] rounded-full border-b-[6px] flex items-center justify-center transition-all shadow-sm {isLoggedIn
+                ? 'bg-[#1cb0f6] hover:bg-[#2fc0ff] border-[#1899d6] text-white cursor-pointer active:translate-y-1 active:border-b-0'
+                : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
             >
               <svg class="w-9 h-9" fill="currentColor" viewBox="0 0 24 24">
                 <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
               </svg>
             </button>
-            <span class="mt-2 text-xs font-black text-[#1cb0f6]">4. Import Repo GitHub Kamu!</span>
+            <span class="mt-2 text-xs font-black {isLoggedIn ? 'text-[#1cb0f6]' : 'text-gray-400'}">4. Import Repo GitHub Kamu!</span>
           </div>
         </div>
       {:else if activeTab === 'workspace'}
@@ -432,6 +464,24 @@
           />
         {/if}
       {:else if activeTab === 'leaderboard'}
+        {#if !isLoggedIn}
+          <div class="duo-card p-8 text-center space-y-3 bg-white">
+            <img src={iconMedal} alt="" class="w-12 h-12 object-contain mx-auto" />
+            <h2 class="text-lg font-black text-gray-800">Papan Skor Khusus Pengguna Login</h2>
+            <p class="text-xs font-bold text-gray-400 max-w-sm mx-auto">
+              Masuk dengan akun Google atau GitHub terlebih dahulu untuk menyimpan XP dan tampil di papan skor mingguan.
+            </p>
+            <div class="pt-1">
+              <button
+                type="button"
+                onclick={openWorkspaceImportRepo}
+                class="duo-btn duo-blue px-5 py-2.5 text-xs"
+              >
+                Hubungkan Akun
+              </button>
+            </div>
+          </div>
+        {:else}
         <div class="duo-card p-6">
           <div class="flex items-center justify-between mb-5">
             <div>
@@ -465,6 +515,7 @@
             {/each}
           </div>
         </div>
+        {/if}
       {:else if activeTab === 'quests'}
         <div class="duo-card p-6 space-y-5">
           <div class="flex items-center justify-between">
@@ -541,14 +592,42 @@
                 </p>
               </div>
             </div>
-            <div class="flex items-center gap-2">
-              <button onclick={openWorkspaceImportRepo} class="duo-btn duo-blue px-4 py-2 text-xs">
-                {githubUser ? 'Kelola GitHub' : 'Hubungkan GitHub'}
-              </button>
-              {#if (appUser || githubUser) && onLogout}
-                <button onclick={onLogout} class="duo-btn duo-outline px-3 py-2 text-xs text-red-600 border-red-200">
-                  Logout
+            <div class="flex flex-wrap items-center gap-2">
+              {#if !isLoggedIn}
+                {#if onLoginGoogle}
+                  <button
+                    type="button"
+                    onclick={onLoginGoogle}
+                    class="duo-btn duo-outline px-3.5 py-2 text-xs gap-1.5 bg-white!"
+                  >
+                    <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+                      <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+                    </svg>
+                    <span>Login Google</span>
+                  </button>
+                {/if}
+                <button
+                  type="button"
+                  onclick={() => (onLoginGithub ? onLoginGithub() : openWorkspaceImportRepo())}
+                  class="duo-btn duo-blue px-3.5 py-2 text-xs gap-1.5"
+                >
+                  <svg class="w-4 h-4 shrink-0" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
+                  </svg>
+                  <span>Login GitHub</span>
                 </button>
+              {:else}
+                <button onclick={openWorkspaceImportRepo} class="duo-btn duo-blue px-4 py-2 text-xs">
+                  {githubUser ? 'Kelola GitHub' : 'Hubungkan GitHub'}
+                </button>
+                {#if onLogout}
+                  <button onclick={onLogout} class="duo-btn duo-outline px-3 py-2 text-xs text-red-600 border-red-200">
+                    Logout
+                  </button>
+                {/if}
               {/if}
             </div>
           </div>
@@ -577,6 +656,7 @@
             </button>
           </div>
 
+          {#if isLoggedIn}
           <div class="grid grid-cols-3 gap-3">
             <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center">
               <p class="text-xl font-black text-orange-500 flex items-center justify-center gap-1.5">
@@ -600,6 +680,7 @@
               <p class="text-xs font-bold text-gray-400 mt-0.5">Nyawa</p>
             </div>
           </div>
+          {/if}
         </div>
       {/if}
     </div>
@@ -608,18 +689,9 @@
   <!-- ================= RIGHT SIDEBAR (STATS, GITHUB CARD, DAILY QUESTS) ================= -->
   {#if activeTab !== 'workspace'}
   <aside class="hidden lg:flex lg:w-96 shrink-0 flex-col gap-5 py-6 pr-6">
-    <!-- Top Gamification Stats Row (SVG icons, no emoji) -->
-    <div class="flex items-center justify-between px-2 py-1">
-      <button
-        onclick={openWorkspaceImportRepo}
-        class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl border-2 border-gray-200 hover:bg-gray-50 text-xs font-black text-gray-600 cursor-pointer"
-        title="Pilih Repo / Bahasa"
-      >
-        <svg class="w-4 h-4 text-gray-500 shrink-0" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M8 9l-3 3 3 3m8-6l3 3-3 3M14 5l-4 14" />
-        </svg>
-        <span class="truncate max-w-[90px]">{fileBadge}</span>
-      </button>
+    <!-- Top Gamification Stats Row (hanya tampil saat sudah login) -->
+    {#if isLoggedIn}
+    <div class="flex items-center justify-end gap-5 px-2 py-1">
 
       <div class="flex items-center gap-1.5 font-black text-sm text-orange-500" title="Streak">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2.2c.3 2.5-.8 4.4-2.1 5.9C9.8 9.9 9 11.4 9 13.5a3 3 0 0 0 6 0c0-1.1-.4-2.2-1.1-3.1 2.7 1.1 4.6 3.7 4.6 6.8a6.5 6.5 0 1 1-13 0c0-4.2 3.1-7.8 5.2-10.3 1.1-1.3 2.1-2.8 2.8-4.7z"/></svg>
@@ -634,6 +706,7 @@
         <span>{hearts}</span>
       </div>
     </div>
+    {/if}
 
     <!-- Card 1: Hubungkan GitHub (menampilkan avatar GitHub khusus integrasi GitHub) -->
     <div class="duo-card p-5">
@@ -665,7 +738,8 @@
       </button>
     </div>
 
-    <!-- Card 2: Misi Harian -->
+    <!-- Card 2: Misi Harian (hanya tampil saat sudah login) -->
+    {#if isLoggedIn}
     <div class="duo-card p-5">
       <div class="flex items-center justify-between mb-4">
         <h3 class="font-black text-base text-gray-800">Misi Harian</h3>
@@ -730,6 +804,7 @@
         </div>
       </div>
     </div>
+    {/if}
   </aside>
   {/if}
 

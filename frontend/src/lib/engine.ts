@@ -180,7 +180,8 @@ function detectFunctionHeader(trimmed: string): { name: string; kind: 'function'
     { re: /^(?:export\s+)?(?:const|let|var)\s+([a-zA-Z_$][\w$]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>/, kind: 'function' },
     { re: /^(?:public|private|protected|static|\s)*function\s+([a-zA-Z_]\w*)\s*\(/, kind: 'function' },
     { re: /^func\s+(?:\([^)]+\)\s*)?([a-zA-Z_]\w*)\s*\(/, kind: 'function' },
-    { re: /^(?:async\s+)?def\s+([a-zA-Z_]\w*)\s*\(/, kind: 'function' },
+    { re: /^(?:pub\s+)?fn\s+([a-zA-Z_]\w*)\s*\(/, kind: 'function' },
+    { re: /^(?:async\s+)?def\s+([a-zA-Z_]\w*)\b/, kind: 'function' },
     { re: /^(?:export\s+)?class\s+([a-zA-Z_$][\w$]*)/, kind: 'section' },
     { re: /^type\s+([a-zA-Z_]\w*)\s+(?:struct|interface)\b/, kind: 'section' },
     { re: /^(?:public|private|protected)?\s*(?:static\s+)?(?:void|int|string|bool|boolean|auto|[A-Z]\w*)\s+([a-zA-Z_]\w*)\s*\([^;]*\)\s*\{?$/, kind: 'function' },
@@ -284,8 +285,8 @@ export function buildUniversalTrace(lines: string[], fileName = ''): ExecutionSt
       continue;
     }
 
-    // 3. Deteksi Console.log / Echo / Print
-    const printMatch = trimmed.match(/^(?:console\.log|print|echo)\s*\(?(.+?)\)?\s*;?$/);
+    // 3. Deteksi Console.log / Echo / Print / Puts / fmt.Println / System.out.println / println!
+    const printMatch = trimmed.match(/^(?:console\.log|fmt\.Println|System\.out\.println|println!|puts|print|echo)\s*\(?(.+?)\)?\s*;?$/);
     if (printMatch) {
       const evaluatedOut = evaluatePrintArgs(printMatch[1], memory);
       logs.push(evaluatedOut);
@@ -304,8 +305,8 @@ export function buildUniversalTrace(lines: string[], fileName = ''): ExecutionSt
       continue;
     }
 
-    // 4. Deteksi Assignment Variabel
-    const assignMatch = trimmed.match(/^(?:let|const|var)?\s*(\$?[a-zA-Z_]\w*)\s*=\s*(.+?);?$/);
+    // 4. Deteksi Assignment Variabel (JS/TS/Python/PHP/Go/Rust/Ruby/Java/C++)
+    const assignMatch = trimmed.match(/^(?:(?:let\s+mut|let|const|var|int|double|float|bool|String)\s+)?(\$?[a-zA-Z_]\w*)(?:\s*:\s*[^=]+)?\s*(?::=|=)\s*(.+?);?$/);
     if (assignMatch && !trimmed.includes('==') && !trimmed.includes('>=') && !trimmed.includes('<=')) {
       const varName = assignMatch[1];
       const expr = assignMatch[2];

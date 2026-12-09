@@ -8,13 +8,30 @@
   import ImportRepoPanel from './ImportRepoPanel.svelte';
   import WorkspaceHub from './WorkspaceHub.svelte';
   import AdminDashboard from './AdminDashboard.svelte';
+  import ChallengePlayer from './ChallengePlayer.svelte';
   import UserAvatar from './UserAvatar.svelte';
+  import TechIcon from './TechIcon.svelte';
   import type { GithubUser, ImportedRepoFile } from '../github';
   import type { AppAuthUser } from '../firebase';
   import type { ExCodeProject } from '../types';
   import type { ValidatedLocalFile } from '../fileValidation';
-  import type { LanguageId } from '../languages';
+  import { getLanguageById, type LanguageId } from '../languages';
   import type { UserRole } from '../admin';
+  import {
+    getCurriculumForLanguage,
+    isNodeCompleted,
+    isUnit2Unlocked,
+    type ActivePathLesson,
+    type LearningProgressState
+  } from '../curriculum';
+  import {
+    getExperienceLabel,
+    getExplanationStyleLabel,
+    getGoalLabel,
+    getLanguageLabel,
+    resolvePreferredLanguageId,
+    type UserOnboardingProfile
+  } from '../onboarding';
 
   export type HomeTab = 'learn' | 'workspace' | 'repos' | 'leaderboard' | 'quests' | 'profile' | 'admin';
 
@@ -27,17 +44,24 @@
     githubUser: GithubUser | null;
     githubAuthError?: string;
     userRole?: UserRole;
+    onboardingProfile?: UserOnboardingProfile | null;
+    learningProgress: LearningProgressState;
+    activeTrackLang: LanguageId;
     supportedLanguageCount?: number;
     xp: number;
     hearts: number;
     streak: number;
     completedLessons: number;
     correctQuizzes: number;
-    completedSamples: string[];
-    chestClaimed: boolean;
     projects: ExCodeProject[];
     activeProjectId: string | null;
-    onStartSample: (key: 'js' | 'php' | 'python') => void;
+    onChangeTrackLang: (langId: LanguageId) => void;
+    onAnswerOutcome: (correct: boolean, isWarmupUnit1: boolean) => void;
+    onRestoreHearts: () => void;
+    onCompletePathLesson: (
+      lesson: ActivePathLesson,
+      result: { passed: boolean; correctCount: number; totalCount: number; xpEarned: number }
+    ) => void;
     onOpenVisualizer: () => void;
     onOpenProject: (projectId: string) => void;
     onCreateProject: (name: string, langId: LanguageId, withFolder?: boolean) => void;
@@ -52,7 +76,9 @@
     onLoginGoogle?: () => void;
     onLoginGithub?: () => void;
     onLogout?: () => void;
-    onClaimChest: () => void;
+    onRetakeOnboarding?: () => void;
+    onOpenPreferredLanguage?: (langId: LanguageId) => void;
+    onClaimUnitChest: (langId: LanguageId) => void;
   }
 
   let {
@@ -64,17 +90,21 @@
     githubUser,
     githubAuthError = '',
     userRole = 'user',
+    onboardingProfile = null,
+    learningProgress,
+    activeTrackLang,
     supportedLanguageCount = 20,
     xp,
     hearts,
     streak,
     completedLessons,
     correctQuizzes,
-    completedSamples,
-    chestClaimed,
     projects,
     activeProjectId,
-    onStartSample,
+    onChangeTrackLang,
+    onAnswerOutcome,
+    onRestoreHearts,
+    onCompletePathLesson,
     onOpenVisualizer,
     onOpenProject,
     onCreateProject,
@@ -89,17 +119,28 @@
     onLoginGoogle,
     onLoginGithub,
     onLogout,
-    onClaimChest
+    onRetakeOnboarding,
+    onOpenPreferredLanguage,
+    onClaimUnitChest
   }: Props = $props();
 
   let isImportRepoView = $state(false);
+  let activePathLesson = $state<ActivePathLesson | null>(null);
+
+  function openPathLesson(lesson: ActivePathLesson) {
+    activePathLesson = lesson;
+  }
 
   function openWorkspaceImportRepo() {
+    activePathLesson = null;
     isImportRepoView = true;
     activeTab = 'workspace';
   }
 
   $effect(() => {
+    if (activeTab !== 'learn' && activePathLesson) {
+      activePathLesson = null;
+    }
     if (activeTab === 'repos') {
       isImportRepoView = true;
       activeTab = 'workspace';
@@ -107,6 +148,54 @@
   });
 
   const isLoggedIn = $derived(Boolean(appUser || githubUser));
+  const preferredLanguageId = $derived(resolvePreferredLanguageId(onboardingProfile));
+
+  const availableTrackLangs = $derived.by((): LanguageId[] => {
+    const picked = (onboardingProfile?.usedLanguages ?? []).filter(
+      (id): id is LanguageId => id !== 'none'
+    );
+    const set = new Set<LanguageId>(picked);
+    set.add(preferredLanguageId);
+    set.add(activeTrackLang);
+    return Array.from(set);
+  });
+
+  const curriculum = $derived(getCurriculumForLanguage(activeTrackLang));
+  const u1l1Done = $derived(isNodeCompleted(learningProgress, activeTrackLang, 'u1-l1'));
+  const u1l2Done = $derived(isNodeCompleted(learningProgress, activeTrackLang, 'u1-l2'));
+  const u1l3Done = $derived(isNodeCompleted(learningProgress, activeTrackLang, 'u1-l3'));
+  const unit1AllDone = $derived(u1l1Done && u1l2Done && u1l3Done);
+  const trackChestClaimed = $derived(Boolean(learningProgress.chestClaimedByLang[activeTrackLang]));
+  const jumpUnlocked = $derived(Boolean(learningProgress.jumpUnlockedByLang[activeTrackLang]));
+  const unit2Unlocked = $derived(isUnit2Unlocked(learningProgress, activeTrackLang));
+  const u2l1Done = $derived(isNodeCompleted(learningProgress, activeTrackLang, 'u2-l1'));
+  const u2l2Done = $derived(isNodeCompleted(learningProgress, activeTrackLang, 'u2-l2'));
+  const unit3Unlocked = $derived(u2l2Done);
+  const u3l1Done = $derived(isNodeCompleted(learningProgress, activeTrackLang, 'u3-l1'));
+  const isExperiencedUser = $derived(
+    onboardingProfile?.experienceLevel === 'menengah' || onboardingProfile?.experienceLevel === 'mahir'
+  );
+
+  const u1l1Unlocked = $derived(isLoggedIn);
+  const u1l2Unlocked = $derived(isLoggedIn && (u1l1Done || jumpUnlocked));
+  const u1l3Unlocked = $derived(isLoggedIn && (u1l2Done || jumpUnlocked));
+  const chestUnlocked = $derived(isLoggedIn && unit1AllDone && !trackChestClaimed);
+  const u2l1Unlocked = $derived(isLoggedIn && unit2Unlocked);
+  const u2l2Unlocked = $derived(isLoggedIn && u2l1Done);
+  const u3l1Unlocked = $derived(isLoggedIn && unit3Unlocked);
+  const u3RepoUnlocked = $derived(isLoggedIn && u3l1Done);
+
+  const nextActiveNodeId = $derived.by(() => {
+    if (!isLoggedIn) return null;
+    if (!u1l1Done) return 'u1-l1';
+    if (!u1l2Done) return 'u1-l2';
+    if (!u1l3Done) return 'u1-l3';
+    if (!trackChestClaimed && !jumpUnlocked) return 'u1-chest';
+    if (!u2l1Done) return 'u2-l1';
+    if (!u2l2Done) return 'u2-l2';
+    if (!u3l1Done) return 'u3-l1';
+    return 'u3-repo';
+  });
 
   const primaryAccount = $derived.by(() => {
     if (appUser) {
@@ -140,10 +229,6 @@
     ];
     return [...base].sort((a, b) => b.xp - a.xp);
   });
-
-  function isSampleDone(key: string): boolean {
-    return completedSamples.includes(key);
-  }
 </script>
 
 <div class="min-h-screen bg-white text-[#3c3c3c] flex flex-col md:flex-row pb-20 md:pb-0">
@@ -156,7 +241,10 @@
 
     <nav class="flex flex-col gap-2 flex-1">
       <button
-        onclick={() => (activeTab = 'learn')}
+        onclick={() => {
+          activePathLesson = null;
+          activeTab = 'learn';
+        }}
         class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'learn'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
@@ -282,19 +370,58 @@
 
   <!-- ================= CENTER MAIN CONTENT ================= -->
   <main class="flex-1 min-w-0 px-4 sm:px-8 py-6 flex justify-center">
-    <div class="w-full {activeTab === 'workspace' ? (isImportRepoView ? 'max-w-[760px]' : 'max-w-5xl') : activeTab === 'admin' ? 'max-w-5xl' : 'max-w-[580px]'}">
+    <div class="w-full {activeTab === 'workspace' ? (isImportRepoView ? 'max-w-[760px]' : 'max-w-5xl') : activeTab === 'admin' ? 'max-w-5xl' : activeTab === 'learn' && activePathLesson ? 'max-w-3xl' : 'max-w-[580px]'}">
       {#if activeTab === 'learn'}
-        <!-- Unit Banner Hijau Ala Duolingo (Abu-abu jika belum login) -->
-        <div class="{isLoggedIn ? 'bg-[#58cc02] border-b-4 border-[#58a700] text-white' : 'bg-gray-200 border-b-4 border-gray-300 text-gray-500'} rounded-2xl px-6 py-5 flex items-center justify-between gap-4 mb-10 shadow-xs">
+        {#if activePathLesson}
+          <ChallengePlayer
+            lesson={activePathLesson}
+            languageLabel={curriculum.languageLabel}
+            {hearts}
+            {onAnswerOutcome}
+            {onRestoreHearts}
+            onComplete={(result) => {
+              const finishedLesson = activePathLesson!;
+              activePathLesson = null;
+              onCompletePathLesson(finishedLesson, result);
+            }}
+            onExit={() => (activePathLesson = null)}
+          />
+        {:else}
+        <!-- Course Language Switcher (dari maksimal 3 bahasa pilihan user) -->
+        {#if isLoggedIn && availableTrackLangs.length > 1}
+          <div class="flex flex-wrap items-center gap-2 mb-4">
+            <span class="text-[11px] font-black uppercase tracking-wider text-gray-400 mr-1">Track Bahasa:</span>
+            {#each availableTrackLangs as langId}
+              {@const langInfo = getLanguageById(langId)}
+              {@const isActiveTrack = langId === activeTrackLang}
+              <button
+                type="button"
+                onclick={() => onChangeTrackLang(langId)}
+                class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border-2 text-xs font-black transition-all cursor-pointer {isActiveTrack
+                  ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1899d6]'
+                  : 'bg-white border-gray-200 text-gray-500 hover:bg-gray-50'}"
+              >
+                <TechIcon name={langInfo.defaultFileName} sizeClass="w-4 h-4" />
+                <span>{getLanguageLabel(langId)}</span>
+                {#if langId === preferredLanguageId}
+                  <span class="text-[9px] uppercase px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-700">Favorit</span>
+                {/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+
+        <!-- ================= UNIT 1: LEVEL PERMULAAN (PEMANASAN) ================= -->
+        <div class="{isLoggedIn ? 'bg-[#58cc02] border-b-4 border-[#58a700] text-white' : 'bg-gray-200 border-b-4 border-gray-300 text-gray-500'} rounded-2xl px-6 py-5 flex items-center justify-between gap-4 {onboardingProfile ? 'mb-5' : 'mb-8'} shadow-xs">
           <div class="min-w-0">
             <div class="flex items-center gap-2 text-xs font-black uppercase tracking-wider {isLoggedIn ? 'text-white/85' : 'text-gray-400'} mb-1">
-              <span>← BAGIAN 1, UNIT 1</span>
+              <span>UNIT 1 • PERMULAAN ({curriculum.languageLabel})</span>
               {#if activeRepoLabel !== 'Pilih Repo GitHub'}
                 <span class="{isLoggedIn ? 'bg-white/20' : 'bg-gray-300/70'} px-2 py-0.5 rounded-full truncate max-w-[160px]">{activeRepoLabel}</span>
               {/if}
             </div>
             <h1 class="text-xl sm:text-2xl font-black leading-tight">
-              Membedah Alur Kode & Variabel
+              {curriculum.unit1Title}
             </h1>
           </div>
 
@@ -307,134 +434,358 @@
             <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
             </svg>
-            <span class="hidden sm:inline">Buku Panduan</span>
+            <span class="hidden sm:inline">Editor Bebas</span>
           </button>
         </div>
 
-        <!-- Peta Belajar Berkelok (Learning Path) -->
-        <div class="relative flex flex-col items-center gap-7 py-4">
-          <!-- Node 1 (Aktif - JS Checkout) -->
-          <div class="relative flex flex-col items-center">
-            {#if isLoggedIn}
-              <div class="mb-3 bg-white border-2 border-gray-200 shadow-xs rounded-xl px-4 py-1.5 text-xs font-black uppercase tracking-wider text-[#58cc02] animate-bounce relative">
-                MULAI
-                <span class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 bg-white border-r-2 border-b-2 border-gray-200 rotate-45"></span>
+        {#if isLoggedIn && onboardingProfile}
+          <div class="duo-card p-4 mb-7 flex flex-wrap items-center justify-between gap-3 bg-[#f7feff] border-[#bfe8ff]">
+            <div class="flex items-center gap-3 min-w-0">
+              <img src={momoImg} alt="Momo" class="w-10 h-10 object-contain shrink-0" />
+              <div class="min-w-0">
+                <p class="text-[11px] font-black uppercase tracking-wider text-[#1899d6]">
+                  Rekomendasi Momo • {getLanguageLabel(onboardingProfile.favoriteLanguage)}
+                </p>
+                <p class="text-xs font-bold text-gray-600 truncate">
+                  {getGoalLabel(onboardingProfile.mainGoal)} • Gaya: {getExplanationStyleLabel(onboardingProfile.explanationStyle)}
+                </p>
               </div>
-            {:else}
-              <div class="mb-3 bg-gray-100 border-2 border-gray-200 rounded-xl px-3.5 py-1 text-[11px] font-black uppercase tracking-wider text-gray-400">
+            </div>
+            {#if onOpenPreferredLanguage}
+              <button
+                type="button"
+                onclick={() => onOpenPreferredLanguage(onboardingProfile.favoriteLanguage)}
+                class="duo-btn duo-blue px-3.5 py-2 text-xs shrink-0"
+              >
+                Buka {getLanguageLabel(onboardingProfile.favoriteLanguage)}
+              </button>
+            {/if}
+          </div>
+        {/if}
+
+        <!-- Peta Belajar Unit 1 (Level 1 -> Level 2 -> Level 3 -> Peti Bonus) -->
+        <div class="relative flex flex-col items-center gap-6 py-3">
+          <!-- Level 1 -->
+          <div class="relative flex flex-col items-center">
+            {#if !isLoggedIn}
+              <div class="mb-2.5 bg-gray-100 border-2 border-gray-200 rounded-xl px-3.5 py-1 text-[11px] font-black uppercase tracking-wider text-gray-400">
                 Login untuk mulai
+              </div>
+            {:else if nextActiveNodeId === 'u1-l1'}
+              <div class="mb-2.5 bg-white border-2 border-gray-200 shadow-xs rounded-xl px-4 py-1.5 text-xs font-black uppercase tracking-wider text-[#58cc02] animate-bounce relative">
+                MULAI LEVEL 1
+                <span class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 bg-white border-r-2 border-b-2 border-gray-200 rotate-45"></span>
               </div>
             {/if}
 
-            <div class="relative flex items-center justify-center">
-              <!-- Cincin Progres Luar -->
-              <svg class="w-28 h-28 -rotate-90" viewBox="0 0 100 100">
-                <circle cx="50" cy="50" r="44" fill="none" stroke="#e5e5e5" stroke-width="7" />
-                {#if isLoggedIn}
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="44"
-                    fill="none"
-                    stroke="#58cc02"
-                    stroke-width="7"
-                    stroke-linecap="round"
-                    stroke-dasharray="276"
-                    stroke-dashoffset={isSampleDone('js') ? '0' : '185'}
-                  />
-                {/if}
-              </svg>
-
-              <button
-                onclick={() => isLoggedIn && onStartSample('js')}
-                disabled={!isLoggedIn}
-                title={isLoggedIn ? 'Mulai: checkoutController.js (JavaScript)' : 'Login dulu untuk memulai pelajaran'}
-                class="absolute w-20 h-20 rounded-full border-b-[6px] flex items-center justify-center transition-all shadow-sm {isLoggedIn
-                  ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
-                  : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
-              >
-                <svg class="w-10 h-10" fill="currentColor" viewBox="0 0 24 24">
+            <button
+              onclick={() => u1l1Unlocked && openPathLesson(curriculum.unit1[0])}
+              disabled={!u1l1Unlocked}
+              title={curriculum.unit1[0].subtitle}
+              class="w-20 h-20 rounded-full border-b-[6px] flex items-center justify-center transition-all shadow-sm {u1l1Unlocked
+                ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
+                : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
+            >
+              {#if u1l1Done}
+                <svg class="w-9 h-9" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              {:else}
+                <svg class="w-9 h-9" fill="currentColor" viewBox="0 0 24 24">
                   <path d="M12 2.5l2.9 6.26L21.8 9.6l-5 4.87L18 21.3 12 18l-6 3.3 1.2-6.83-5-4.87 6.9-.84L12 2.5z" />
                 </svg>
-              </button>
-            </div>
-            <span class="mt-2 text-xs font-black {isLoggedIn ? 'text-gray-500' : 'text-gray-400'}">1. Variabel & Diskon (JS)</span>
-          </div>
-
-          <!-- Node 2 (PHP Percabangan) -->
-          <div class="flex flex-col items-center -translate-x-12 sm:-translate-x-16">
-            <button
-              onclick={() => isLoggedIn && onStartSample('php')}
-              disabled={!isLoggedIn}
-              title={isLoggedIn ? 'Bedah: AbsensiController.php (PHP)' : 'Login dulu untuk memulai pelajaran'}
-              class="w-[74px] h-[74px] rounded-full flex items-center justify-center border-b-[6px] transition-all {isLoggedIn
-                ? isSampleDone('php')
-                  ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
-                  : 'bg-[#f0f0f0] hover:bg-[#e7e7e7] border-[#cfcfcf] text-gray-400 hover:text-gray-600 cursor-pointer active:translate-y-1 active:border-b-0'
-                : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
-            >
-              <svg class="w-9 h-9" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M12 2.5l2.9 6.26L21.8 9.6l-5 4.87L18 21.3 12 18l-6 3.3 1.2-6.83-5-4.87 6.9-.84L12 2.5z" />
-              </svg>
+              {/if}
             </button>
-            <span class="mt-2 text-xs font-extrabold text-gray-400">2. Percabangan IF (PHP)</span>
+            <span class="mt-2 text-xs font-black {u1l1Unlocked ? 'text-gray-700' : 'text-gray-400'}">
+              Level 1 • {curriculum.unit1[0].title}
+            </span>
           </div>
 
-          <!-- Baris Node Bonus + Maskot Momo -->
-          <div class="relative w-full flex items-center justify-center">
-            <div class="flex flex-col items-center -translate-x-20 sm:-translate-x-24">
-              <button
-                onclick={() => isLoggedIn && onClaimChest()}
-                disabled={!isLoggedIn || chestClaimed}
-                title={!isLoggedIn ? 'Login dulu untuk klaim bonus XP' : chestClaimed ? 'Bonus XP sudah diklaim!' : 'Klaim Bonus +25 XP'}
-                class="w-[76px] h-[68px] rounded-2xl flex items-center justify-center transition-all {!isLoggedIn
-                  ? 'bg-[#e5e5e5] border-b-[6px] border-[#cfcfcf] text-gray-400 cursor-not-allowed'
-                  : chestClaimed
-                    ? 'bg-gray-100 border-2 border-gray-200 text-gray-400 cursor-default'
-                    : 'bg-[#ffc800] hover:bg-[#ffd433] border-b-[6px] border-[#e5a400] text-white cursor-pointer active:translate-y-1 active:border-b-0'}"
-              >
-                {#if chestClaimed}
-                  <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                {:else}
-                  <svg class="w-8 h-8" fill="currentColor" viewBox="0 0 24 24">
-                    <path d="M20 7h-2.18A3 3 0 0 0 12 5.35 3 3 0 0 0 6.18 7H4a2 2 0 0 0-2 2v3h9V9h2v3h9V9a2 2 0 0 0-2-2zM8.5 7A1.5 1.5 0 1 1 10 5.5 1.5 1.5 0 0 1 8.5 7zm7 0A1.5 1.5 0 1 1 17 5.5 1.5 1.5 0 0 1 15.5 7zM3 14v5a2 2 0 0 0 2 2h6v-7H3zm10 0v7h6a2 2 0 0 0 2-2v-5h-8z" />
-                  </svg>
-                {/if}
-              </button>
-              <span class="mt-1.5 text-[11px] font-black {!isLoggedIn || chestClaimed ? 'text-gray-400' : 'text-amber-600'}">
-                {chestClaimed ? 'Sudah Diklaim' : '+25 XP Bonus'}
-              </span>
-            </div>
-          </div>
-
-          <!-- Node 3 (Python) -->
+          <!-- Level 2 -->
           <div class="flex flex-col items-center -translate-x-10 sm:-translate-x-14">
+            {#if nextActiveNodeId === 'u1-l2'}
+              <div class="mb-2 bg-white border-2 border-gray-200 shadow-xs rounded-xl px-3.5 py-1 text-[11px] font-black uppercase tracking-wider text-[#58cc02] animate-bounce">
+                LANJUT
+              </div>
+            {/if}
             <button
-              onclick={() => isLoggedIn && onStartSample('python')}
-              disabled={!isLoggedIn}
-              title={isLoggedIn ? 'Bedah: hitung_xp.py (Python)' : 'Login dulu untuk memulai pelajaran'}
-              class="w-[74px] h-[74px] rounded-full flex items-center justify-center border-b-[6px] transition-all {isLoggedIn
-                ? isSampleDone('python')
-                  ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
-                  : 'bg-[#f0f0f0] hover:bg-[#e7e7e7] border-[#cfcfcf] text-gray-400 hover:text-gray-600 cursor-pointer active:translate-y-1 active:border-b-0'
+              onclick={() => u1l2Unlocked && openPathLesson(curriculum.unit1[1])}
+              disabled={!u1l2Unlocked}
+              title={u1l2Unlocked ? curriculum.unit1[1].subtitle : 'Selesaikan Level 1 dulu'}
+              class="w-[74px] h-[74px] rounded-full flex items-center justify-center border-b-[6px] transition-all {u1l2Unlocked
+                ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
                 : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
             >
-              <svg class="w-9 h-9" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M12 2.5l2.9 6.26L21.8 9.6l-5 4.87L18 21.3 12 18l-6 3.3 1.2-6.83-5-4.87 6.9-.84L12 2.5z" />
-              </svg>
+              {#if u1l2Done}
+                <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              {:else if u1l2Unlocked}
+                <svg class="w-8 h-8" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M12 2.5l2.9 6.26L21.8 9.6l-5 4.87L18 21.3 12 18l-6 3.3 1.2-6.83-5-4.87 6.9-.84L12 2.5z" />
+                </svg>
+              {:else}
+                <svg class="w-7 h-7" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2zm-7-3a2 2 0 0 1 4 0v3h-4V7z" />
+                </svg>
+              {/if}
             </button>
-            <span class="mt-2 text-xs font-extrabold text-gray-400">3. Logika XP (Python)</span>
+            <span class="mt-2 text-xs font-extrabold {u1l2Unlocked ? 'text-gray-700' : 'text-gray-400'}">
+              Level 2 • {curriculum.unit1[1].title}
+            </span>
           </div>
 
-          <!-- Node 4 (Import Repo GitHub Sendiri) -->
-          <div class="flex flex-col items-center">
+          <!-- Level 3 -->
+          <div class="flex flex-col items-center translate-x-10 sm:translate-x-14">
+            {#if nextActiveNodeId === 'u1-l3'}
+              <div class="mb-2 bg-white border-2 border-gray-200 shadow-xs rounded-xl px-3.5 py-1 text-[11px] font-black uppercase tracking-wider text-[#58cc02] animate-bounce">
+                LANJUT
+              </div>
+            {/if}
             <button
-              onclick={() => isLoggedIn && openWorkspaceImportRepo()}
-              disabled={!isLoggedIn}
-              title={isLoggedIn ? 'Bedah Repo GitHub Sendiri (Public / Private)' : 'Login dulu untuk import repo GitHub'}
-              class="w-[78px] h-[78px] rounded-full border-b-[6px] flex items-center justify-center transition-all shadow-sm {isLoggedIn
+              onclick={() => u1l3Unlocked && openPathLesson(curriculum.unit1[2])}
+              disabled={!u1l3Unlocked}
+              title={u1l3Unlocked ? curriculum.unit1[2].subtitle : 'Selesaikan Level 2 dulu'}
+              class="w-[74px] h-[74px] rounded-full flex items-center justify-center border-b-[6px] transition-all {u1l3Unlocked
+                ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
+                : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
+            >
+              {#if u1l3Done}
+                <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              {:else if u1l3Unlocked}
+                <svg class="w-8 h-8" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M12 2.5l2.9 6.26L21.8 9.6l-5 4.87L18 21.3 12 18l-6 3.3 1.2-6.83-5-4.87 6.9-.84L12 2.5z" />
+                </svg>
+              {:else}
+                <svg class="w-7 h-7" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2zm-7-3a2 2 0 0 1 4 0v3h-4V7z" />
+                </svg>
+              {/if}
+            </button>
+            <span class="mt-2 text-xs font-extrabold {u1l3Unlocked ? 'text-gray-700' : 'text-gray-400'}">
+              Level 3 • {curriculum.unit1[2].title}
+            </span>
+          </div>
+
+          <!-- Peti Bonus + Buka Gembok Unit 2 -->
+          <div class="flex flex-col items-center">
+            {#if nextActiveNodeId === 'u1-chest'}
+              <div class="mb-2 bg-amber-50 border-2 border-amber-300 rounded-xl px-3.5 py-1 text-[11px] font-black uppercase tracking-wider text-amber-700 animate-bounce">
+                BUKA GEMBOK UNIT 2!
+              </div>
+            {/if}
+            <button
+              onclick={() => chestUnlocked && onClaimUnitChest(activeTrackLang)}
+              disabled={!chestUnlocked}
+              title={trackChestClaimed
+                ? 'Peti Unit 1 sudah diklaim!'
+                : unit1AllDone
+                  ? 'Klaim +25 XP & buka Unit 2 (Level Sungguhan)!'
+                  : 'Selesaikan Level 1–3 untuk membuka peti & Unit 2'}
+              class="w-[78px] h-[68px] rounded-2xl flex items-center justify-center transition-all {trackChestClaimed
+                ? 'bg-emerald-50 border-2 border-emerald-200 text-[#58cc02] cursor-default'
+                : chestUnlocked
+                  ? 'bg-[#ffc800] hover:bg-[#ffd433] border-b-[6px] border-[#e5a400] text-white cursor-pointer active:translate-y-1 active:border-b-0'
+                  : 'bg-[#e5e5e5] border-b-[6px] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
+            >
+              {#if trackChestClaimed}
+                <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2.8" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              {:else}
+                <svg class="w-8 h-8" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M20 7h-2.18A3 3 0 0 0 12 5.35 3 3 0 0 0 6.18 7H4a2 2 0 0 0-2 2v3h9V9h2v3h9V9a2 2 0 0 0-2-2zM8.5 7A1.5 1.5 0 1 1 10 5.5 1.5 1.5 0 0 1 8.5 7zm7 0A1.5 1.5 0 1 1 17 5.5 1.5 1.5 0 0 1 15.5 7zM3 14v5a2 2 0 0 0 2 2h6v-7H3zm10 0v7h6a2 2 0 0 0 2-2v-5h-8z" />
+                </svg>
+              {/if}
+            </button>
+            <span class="mt-1.5 text-[11px] font-black {trackChestClaimed ? 'text-[#58cc02]' : chestUnlocked ? 'text-amber-600' : 'text-gray-400'}">
+              {trackChestClaimed ? 'Unit 2 Terbuka!' : unit1AllDone ? 'Klaim Peti (+25 XP) & Buka Unit 2' : 'Peti Bonus (Selesaikan Lvl 1–3)'}
+            </span>
+          </div>
+        </div>
+
+        <!-- ================= GERBANG LOMPAT LEVEL (KHUSUS MENENGAH / PRO) ================= -->
+        {#if isLoggedIn && !unit2Unlocked && isExperiencedUser}
+          <div class="my-4 p-5 rounded-2xl border-2 border-dashed border-[#1cb0f6] bg-[#f0faff] flex flex-wrap items-center justify-between gap-4">
+            <div class="flex items-center gap-3.5 min-w-0 flex-1">
+              <img src={momoImg} alt="Momo" class="w-11 h-11 object-contain shrink-0" />
+              <div class="min-w-0">
+                <p class="text-[11px] font-black uppercase tracking-wider text-[#1899d6]">
+                  Jalur Cepat • {getExperienceLabel(onboardingProfile!.experienceLevel)}
+                </p>
+                <h3 class="text-sm font-black text-gray-800">
+                  Sudah jago dasarnya? Lompat langsung ke Level Sungguhan!
+                </h3>
+                <p class="text-xs font-bold text-gray-500 mt-0.5">
+                  {curriculum.jumpQuiz.subtitle}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onclick={() => openPathLesson(curriculum.jumpQuiz)}
+              class="duo-btn duo-blue px-4 py-2.5 text-xs shrink-0"
+            >
+              LOMPAT KE SINI ⚡
+            </button>
+          </div>
+        {/if}
+
+        <!-- ================= UNIT 2: LEVEL SUNGGUHAN (FITUR NYATA + TEBAK ALUR & CARI BUG) ================= -->
+        <div class="mt-6 {unit2Unlocked && isLoggedIn ? 'bg-[#1cb0f6] border-b-4 border-[#1899d6] text-white' : 'bg-gray-200 border-b-4 border-gray-300 text-gray-500'} rounded-2xl px-6 py-5 flex items-center justify-between gap-4 mb-6 shadow-xs">
+          <div class="min-w-0">
+            <p class="text-xs font-black uppercase tracking-wider {unit2Unlocked && isLoggedIn ? 'text-white/85' : 'text-gray-400'} mb-1">
+              UNIT 2 • LEVEL SUNGGUHAN ({curriculum.languageLabel})
+            </p>
+            <h2 class="text-xl font-black leading-tight">
+              {curriculum.unit2Title}
+            </h2>
+          </div>
+          <span class="px-3 py-1 rounded-xl text-[11px] font-black uppercase shrink-0 {unit2Unlocked && isLoggedIn ? 'bg-white/20 text-white' : 'bg-gray-300/70 text-gray-500'}">
+            {unit2Unlocked && isLoggedIn ? 'Terbuka' : 'Terkunci'}
+          </span>
+        </div>
+
+        <div class="flex flex-col items-center gap-6 py-2">
+          <!-- Unit 2 Level 1 -->
+          <div class="flex flex-col items-center -translate-x-8 sm:-translate-x-12">
+            {#if nextActiveNodeId === 'u2-l1'}
+              <div class="mb-2 bg-white border-2 border-sky-200 shadow-xs rounded-xl px-4 py-1 text-[11px] font-black uppercase tracking-wider text-[#1899d6] animate-bounce">
+                MULAI UNIT 2
+              </div>
+            {/if}
+            <button
+              onclick={() => u2l1Unlocked && openPathLesson(curriculum.unit2[0])}
+              disabled={!u2l1Unlocked}
+              title={u2l1Unlocked ? curriculum.unit2[0].subtitle : 'Buka Unit 2 via Peti Unit 1 atau Kuis Lompat'}
+              class="w-20 h-20 rounded-full border-b-[6px] flex items-center justify-center transition-all shadow-sm {u2l1Unlocked
+                ? u2l1Done
+                  ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
+                  : 'bg-[#1cb0f6] hover:bg-[#2fc0ff] border-[#1899d6] text-white cursor-pointer active:translate-y-1 active:border-b-0'
+                : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
+            >
+              {#if u2l1Done}
+                <svg class="w-9 h-9" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              {:else if u2l1Unlocked}
+                <svg class="w-9 h-9" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                </svg>
+              {:else}
+                <svg class="w-7 h-7" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2zm-7-3a2 2 0 0 1 4 0v3h-4V7z" />
+                </svg>
+              {/if}
+            </button>
+            <span class="mt-2 text-xs font-black {u2l1Unlocked ? 'text-gray-700' : 'text-gray-400'}">
+              Level 4 • {curriculum.unit2[0].title}
+            </span>
+          </div>
+
+          <!-- Unit 2 Level 2 -->
+          <div class="flex flex-col items-center translate-x-8 sm:translate-x-12">
+            {#if nextActiveNodeId === 'u2-l2'}
+              <div class="mb-2 bg-white border-2 border-sky-200 shadow-xs rounded-xl px-4 py-1 text-[11px] font-black uppercase tracking-wider text-[#1899d6] animate-bounce">
+                LANJUT
+              </div>
+            {/if}
+            <button
+              onclick={() => u2l2Unlocked && openPathLesson(curriculum.unit2[1])}
+              disabled={!u2l2Unlocked}
+              title={u2l2Unlocked ? curriculum.unit2[1].subtitle : 'Selesaikan Level 4 dulu'}
+              class="w-[76px] h-[76px] rounded-full border-b-[6px] flex items-center justify-center transition-all shadow-sm {u2l2Unlocked
+                ? u2l2Done
+                  ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
+                  : 'bg-[#1cb0f6] hover:bg-[#2fc0ff] border-[#1899d6] text-white cursor-pointer active:translate-y-1 active:border-b-0'
+                : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
+            >
+              {#if u2l2Done}
+                <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              {:else if u2l2Unlocked}
+                <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M9.2 4.6l-6.1 10.6A2 2 0 004.8 18h14.4a2 2 0 001.7-2.8L14.8 4.6a2 2 0 00-3.5 0z" />
+                </svg>
+              {:else}
+                <svg class="w-7 h-7" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2zm-7-3a2 2 0 0 1 4 0v3h-4V7z" />
+                </svg>
+              {/if}
+            </button>
+            <span class="mt-2 text-xs font-black {u2l2Unlocked ? 'text-gray-700' : 'text-gray-400'}">
+              Level 5 • {curriculum.unit2[1].title}
+            </span>
+          </div>
+        </div>
+
+        <!-- ================= UNIT 3: BEDAH MULTI-FILE & REPO GITHUB ================= -->
+        <div class="mt-6 {unit3Unlocked && isLoggedIn ? 'bg-[#7c3aed] border-b-4 border-[#5b21b6] text-white' : 'bg-gray-200 border-b-4 border-gray-300 text-gray-500'} rounded-2xl px-6 py-5 flex items-center justify-between gap-4 mb-6 shadow-xs">
+          <div class="min-w-0">
+            <p class="text-xs font-black uppercase tracking-wider {unit3Unlocked && isLoggedIn ? 'text-white/85' : 'text-gray-400'} mb-1">
+              UNIT 3 • PROYEK NYATA ({curriculum.languageLabel})
+            </p>
+            <h2 class="text-xl font-black leading-tight">
+              {curriculum.unit3Title}
+            </h2>
+          </div>
+          <span class="px-3 py-1 rounded-xl text-[11px] font-black uppercase shrink-0 {unit3Unlocked && isLoggedIn ? 'bg-white/20 text-white' : 'bg-gray-300/70 text-gray-500'}">
+            {unit3Unlocked && isLoggedIn ? 'Terbuka' : 'Terkunci'}
+          </span>
+        </div>
+
+        <div class="flex flex-col items-center gap-6 py-2 pb-6">
+          <!-- Unit 3: Bedah Multi-File -->
+          <div class="flex flex-col items-center -translate-x-6 sm:-translate-x-10">
+            {#if nextActiveNodeId === 'u3-l1'}
+              <div class="mb-2 bg-white border-2 border-purple-200 shadow-xs rounded-xl px-4 py-1 text-[11px] font-black uppercase tracking-wider text-purple-600 animate-bounce">
+                BEDAH MULTI-FILE
+              </div>
+            {/if}
+            <button
+              onclick={() => u3l1Unlocked && openPathLesson(curriculum.unit3)}
+              disabled={!u3l1Unlocked}
+              title={u3l1Unlocked ? curriculum.unit3.subtitle : 'Selesaikan Unit 2 dulu'}
+              class="w-20 h-20 rounded-full border-b-[6px] flex items-center justify-center transition-all shadow-sm {u3l1Unlocked
+                ? u3l1Done
+                  ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
+                  : 'bg-[#7c3aed] hover:bg-[#8b5cf6] border-[#5b21b6] text-white cursor-pointer active:translate-y-1 active:border-b-0'
+                : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
+            >
+              {#if u3l1Done}
+                <svg class="w-9 h-9" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              {:else if u3l1Unlocked}
+                <svg class="w-9 h-9" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+                </svg>
+              {:else}
+                <svg class="w-7 h-7" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2zm-7-3a2 2 0 0 1 4 0v3h-4V7z" />
+                </svg>
+              {/if}
+            </button>
+            <span class="mt-2 text-xs font-black {u3l1Unlocked ? 'text-gray-700' : 'text-gray-400'}">
+              Level 6 • {curriculum.unit3.title}
+            </span>
+          </div>
+
+          <!-- Gerbang Akhir: Bedah Repo GitHub Kamu -->
+          <div class="flex flex-col items-center">
+            {#if nextActiveNodeId === 'u3-repo'}
+              <div class="mb-2 bg-white border-2 border-sky-200 shadow-xs rounded-xl px-4 py-1 text-[11px] font-black uppercase tracking-wider text-[#1899d6] animate-bounce">
+                SIAP BEDAH REPO!
+              </div>
+            {/if}
+            <button
+              onclick={() => u3RepoUnlocked && openWorkspaceImportRepo()}
+              disabled={!u3RepoUnlocked}
+              title={u3RepoUnlocked ? 'Bedah Repo GitHub Sendiri (Public / Private)' : 'Selesaikan Level 6 (Bedah Multi-File) dulu'}
+              class="w-20 h-20 rounded-full border-b-[6px] flex items-center justify-center transition-all shadow-sm {u3RepoUnlocked
                 ? 'bg-[#1cb0f6] hover:bg-[#2fc0ff] border-[#1899d6] text-white cursor-pointer active:translate-y-1 active:border-b-0'
                 : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
             >
@@ -442,9 +793,12 @@
                 <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
               </svg>
             </button>
-            <span class="mt-2 text-xs font-black {isLoggedIn ? 'text-[#1cb0f6]' : 'text-gray-400'}">4. Import Repo GitHub Kamu!</span>
+            <span class="mt-2 text-xs font-black {u3RepoUnlocked ? 'text-[#1cb0f6]' : 'text-gray-400'}">
+              Bedah Repo GitHub Kamu!
+            </span>
           </div>
         </div>
+        {/if}
       {:else if activeTab === 'workspace'}
         {#if isImportRepoView}
           <div class="space-y-4">
@@ -474,6 +828,7 @@
             {projects}
             {activeProjectId}
             {githubUser}
+            {preferredLanguageId}
             {onOpenProject}
             {onCreateProject}
             onOpenImportRepo={() => (isImportRepoView = true)}
@@ -708,6 +1063,60 @@
               </p>
               <p class="text-xs font-bold text-gray-400 mt-0.5">Nyawa</p>
             </div>
+          </div>
+
+          <div class="p-4 rounded-2xl border-2 border-gray-200 bg-white space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5">
+                <img src={momoImg} alt="Momo" class="w-8 h-8 object-contain" />
+                <div>
+                  <h3 class="text-sm font-black text-gray-800">Preferensi Belajar Momo</h3>
+                  <p class="text-[11px] font-bold text-gray-400">Menyesuaikan default bahasa & gaya penjelasan kode</p>
+                </div>
+              </div>
+              {#if onRetakeOnboarding}
+                <button
+                  type="button"
+                  onclick={onRetakeOnboarding}
+                  class="duo-btn duo-outline px-3 py-1.5 text-xs bg-white!"
+                >
+                  {onboardingProfile ? 'Ubah Preferensi' : 'Isi Kuesioner'}
+                </button>
+              {/if}
+            </div>
+
+            {#if onboardingProfile}
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-200">
+                  <p class="text-[10px] font-black uppercase text-gray-400">Pengalaman</p>
+                  <p class="font-black text-gray-700 mt-0.5">{getExperienceLabel(onboardingProfile.experienceLevel)}</p>
+                </div>
+                <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-200">
+                  <p class="text-[10px] font-black uppercase text-gray-400">Bahasa Favorit</p>
+                  <p class="font-black text-[#1899d6] mt-0.5">{getLanguageLabel(onboardingProfile.favoriteLanguage)}</p>
+                </div>
+                <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-200 sm:col-span-2">
+                  <p class="text-[10px] font-black uppercase text-gray-400">Bahasa Pernah Dipakai (maks. 3)</p>
+                  <p class="font-black text-gray-700 mt-0.5">
+                    {onboardingProfile.usedLanguages.includes('none')
+                      ? 'Baru mulai dari nol'
+                      : onboardingProfile.usedLanguages.map(getLanguageLabel).join(', ')}
+                  </p>
+                </div>
+                <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-200">
+                  <p class="text-[10px] font-black uppercase text-gray-400">Tujuan Utama</p>
+                  <p class="font-black text-gray-700 mt-0.5">{getGoalLabel(onboardingProfile.mainGoal)}</p>
+                </div>
+                <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-200">
+                  <p class="text-[10px] font-black uppercase text-gray-400">Gaya Penjelasan</p>
+                  <p class="font-black text-gray-700 mt-0.5">{getExplanationStyleLabel(onboardingProfile.explanationStyle)}</p>
+                </div>
+              </div>
+            {:else}
+              <p class="text-xs font-bold text-gray-400">
+                Belum ada preferensi tersimpan. Klik tombol di kanan untuk menjawab 5 pertanyaan singkat bersama Momo.
+              </p>
+            {/if}
           </div>
           {/if}
         </div>

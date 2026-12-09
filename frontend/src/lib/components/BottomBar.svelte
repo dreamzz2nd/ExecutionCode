@@ -10,6 +10,7 @@
     isExplaining?: boolean;
     onPrev: () => void;
     onNext: () => void;
+    onFinishLesson?: () => void;
   }
 
   let {
@@ -20,7 +21,8 @@
     isFinished,
     isExplaining = false,
     onPrev,
-    onNext
+    onNext,
+    onFinishLesson
   }: Props = $props();
 </script>
 
@@ -67,10 +69,19 @@
 
       <button 
         onclick={onNext} 
-        class="duo-btn {isFinished ? 'duo-blue' : 'duo-green'} px-5 py-2 text-xs sm:text-sm flex-1 sm:flex-initial"
+        class="duo-btn {isFinished ? 'duo-outline px-4' : 'duo-green px-5 flex-1 sm:flex-initial'} py-2 text-xs sm:text-sm"
       >
         {isFinished ? 'ULANGI ↺' : 'JALANKAN BLOK ▶'}
       </button>
+
+      {#if isFinished && onFinishLesson}
+        <button
+          onclick={onFinishLesson}
+          class="duo-btn duo-green px-5 py-2 text-xs sm:text-sm flex-1 sm:flex-initial"
+        >
+          LANJUT PETA BELAJAR ✓
+        </button>
+      {/if}
     </div>
 
   </div>

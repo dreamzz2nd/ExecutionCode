@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import LandingPage from './lib/components/LandingPage.svelte';
+  import OnboardingWizard from './lib/components/OnboardingWizard.svelte';
   import LearnHome, { type HomeTab } from './lib/components/LearnHome.svelte';
   import Header from './lib/components/Header.svelte';
   import CodeViewer from './lib/components/CodeViewer.svelte';
@@ -37,16 +38,27 @@
     type LanguageId
   } from './lib/languages';
   import { fetchAdminRoleStatus, type UserRole } from './lib/admin';
+  import {
+    resolvePreferredLanguageId,
+    type UserOnboardingProfile
+  } from './lib/onboarding';
+  import {
+    createEmptyLearningProgress,
+    type ActivePathLesson,
+    type LearningProgressState
+  } from './lib/curriculum';
   import type { ExCodeProject, ExecutionStep, WorkspaceNode } from './lib/types';
 
   const NAV_STORAGE_KEY = 'excode_nav_state_v1';
   const PROJECTS_STORAGE_PREFIX = 'excode_projects_v2:';
   const AI_STORAGE_PREFIX = 'excode_ai_analysis_v2:';
   const AI_BLOCKS_STORAGE_KEY = 'excode_ai_blocks_v1';
+  const ONBOARDING_STORAGE_PREFIX = 'excode_onboarding_v1:';
+  const PROGRESS_STORAGE_PREFIX = 'excode_progress_v1:';
   const LAST_ACCOUNT_SCOPE_KEY = 'excode_last_account_scope_v1';
 
   interface NavState {
-    activeView: 'landing' | 'home' | 'lesson';
+    activeView: 'landing' | 'onboarding' | 'home' | 'lesson' | 'challenge';
     homeTab: HomeTab;
     activeProjectId: string | null;
     consolePanelTab?: 'terminal' | 'ai';
@@ -60,6 +72,7 @@
         if (
           parsed.activeView === 'home' ||
           parsed.activeView === 'lesson' ||
+          parsed.activeView === 'onboarding' ||
           parsed.activeView === 'landing'
         ) {
           return {
@@ -150,8 +163,42 @@
     return {};
   }
 
+  function loadStoredOnboardingForScope(scope: string): UserOnboardingProfile | null {
+    try {
+      const raw = localStorage.getItem(`${ONBOARDING_STORAGE_PREFIX}${scope}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as UserOnboardingProfile;
+        if (parsed && parsed.favoriteLanguage && parsed.experienceLevel) {
+          return parsed;
+        }
+      }
+    } catch {
+      // Abaikan jika localStorage tidak tersedia
+    }
+    return null;
+  }
+
+  function loadStoredProgressForScope(scope: string): LearningProgressState {
+    try {
+      const raw = localStorage.getItem(`${PROGRESS_STORAGE_PREFIX}${scope}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<LearningProgressState>;
+        return {
+          completedNodesByLang: parsed.completedNodesByLang ?? {},
+          chestClaimedByLang: parsed.chestClaimedByLang ?? {},
+          jumpUnlockedByLang: parsed.jumpUnlockedByLang ?? {}
+        };
+      }
+    } catch {
+      // Abaikan jika localStorage tidak tersedia
+    }
+    return createEmptyLearningProgress();
+  }
+
   const initialScope = getLastAccountScope();
   const initialNav = loadNavState();
+  const initialOnboarding = loadStoredOnboardingForScope(initialScope);
+  const initialProgress = loadStoredProgressForScope(initialScope);
   const initialProjects = loadStoredProjectsForScope(initialScope);
   const initialActiveProjectId =
     initialNav.activeProjectId && initialProjects.some((p) => p.id === initialNav.activeProjectId && !p.trashed)
@@ -186,7 +233,13 @@
     initialActiveFile ? [initialActiveFile.id] : []
   );
   let activeFileId = $state<string | null>(initialActiveFile?.id ?? null);
-  let selectedLanguageId = $state<LanguageId>(initialDetectedLang?.id ?? 'javascript');
+  let onboardingProfile = $state<UserOnboardingProfile | null>(initialOnboarding);
+  let learningProgress = $state<LearningProgressState>(initialProgress);
+  let activeTrackLang = $state<LanguageId>(resolvePreferredLanguageId(initialOnboarding));
+  let canCancelOnboarding = $state(false);
+  let selectedLanguageId = $state<LanguageId>(
+    initialDetectedLang?.id ?? resolvePreferredLanguageId(initialOnboarding)
+  );
   let consoleAutoRunSignal = $state(0);
   let isConsoleOpen = $state(true);
   let consolePanelTab = $state<'terminal' | 'ai'>(initialNav.consolePanelTab ?? 'terminal');
@@ -218,9 +271,13 @@
   let executionTrace: ExecutionStep[] = $state([]);
   let currentStep = $state(-1);
 
-  // Tampilan Awal: Landing (belum login) -> Dashboard Sidebar (Belajar / Bedah Kode / Import Repo) -> Editor
-  let activeView = $state<'landing' | 'home' | 'lesson'>(
-    initialNav.activeView === 'lesson' && !initialActiveProject ? 'home' : initialNav.activeView
+  // Tampilan Awal: Landing (belum login) -> Onboarding -> Peta Belajar -> Editor / Challenge
+  let activeView = $state<'landing' | 'onboarding' | 'home' | 'lesson' | 'challenge'>(
+    initialNav.activeView === 'lesson' && !initialActiveProject
+      ? 'home'
+      : initialNav.activeView === 'challenge'
+        ? 'home'
+        : initialNav.activeView
   );
   let homeTab = $state<HomeTab>(
     initialNav.activeView === 'lesson' && !initialActiveProject ? 'workspace' : initialNav.homeTab
@@ -706,24 +763,72 @@
     isFinished = false;
   }
 
-  // Load Preset
+  function markUnitNodeCompleted(langId: LanguageId, nodeId: string) {
+    const existing = learningProgress.completedNodesByLang[langId] ?? [];
+    if (existing.includes(nodeId)) return;
+    learningProgress = {
+      ...learningProgress,
+      completedNodesByLang: {
+        ...learningProgress.completedNodesByLang,
+        [langId]: [...existing, nodeId]
+      }
+    };
+  }
+
+  function handlePathAnswerOutcome(correct: boolean, isWarmupUnit1: boolean) {
+    if (correct) {
+      correctQuizzes += 1;
+    } else if (!isWarmupUnit1) {
+      hearts = Math.max(0, hearts - 1);
+    }
+  }
+
+  function handleCompletePathLesson(
+    lesson: ActivePathLesson,
+    result: {
+      passed: boolean;
+      correctCount: number;
+      totalCount: number;
+      xpEarned: number;
+    }
+  ) {
+    xp += result.xpEarned;
+    completedLessons += 1;
+
+    if (result.passed) {
+      if (lesson.nodeId === 'jump-gate') {
+        learningProgress = {
+          ...learningProgress,
+          jumpUnlockedByLang: {
+            ...learningProgress.jumpUnlockedByLang,
+            [activeTrackLang]: true
+          }
+        };
+      } else {
+        markUnitNodeCompleted(activeTrackLang, lesson.nodeId);
+      }
+    }
+  }
+
+  function handleClaimUnitChest(langId: LanguageId) {
+    if (learningProgress.chestClaimedByLang[langId]) return;
+    learningProgress = {
+      ...learningProgress,
+      chestClaimedByLang: {
+        ...learningProgress.chestClaimedByLang,
+        [langId]: true
+      }
+    };
+    xp += 25;
+    sound.playFanfare();
+  }
+
+  // Load Preset (tetap dipertahankan sebagai utilitas internal)
   function handleLoadSample(key: 'js' | 'php' | 'python', customPath?: string) {
     const s = SAMPLE_CODES[key];
     if (!s) return;
     activeSampleKey = key;
     initCode(s.code, customPath || s.filename, s.lang);
-  }
-
-  function handleStartSampleLesson(key: 'js' | 'php' | 'python') {
-    handleLoadSample(key);
-    activeView = 'lesson';
-  }
-
-  function handleClaimChest() {
-    if (chestClaimed) return;
-    chestClaimed = true;
-    xp += 25;
-    sound.playFanfare();
   }
 
   async function ensureAiBlocksAroundStep(targetStep: number) {
@@ -755,7 +860,10 @@
           preview: snippet.slice(0, 500)
         };
       });
-      const explained = await explainBlocksWithGemini(fileName, blocks);
+      const explained = await explainBlocksWithGemini(fileName, blocks, {
+        experience_level: onboardingProfile?.experienceLevel,
+        explanation_style: onboardingProfile?.explanationStyle
+      });
       if (Object.keys(explained).length > 0) {
         aiBlockCache = {
           ...aiBlockCache,
@@ -932,7 +1040,9 @@
         project_name: proj?.name || activeRepoLabel || 'ExCode Project',
         active_file: fileName,
         code: mode === 'file' ? rawCode : undefined,
-        files: mode === 'repo' ? files : files.slice(0, 8)
+        files: mode === 'repo' ? files : files.slice(0, 8),
+        experience_level: onboardingProfile?.experienceLevel,
+        explanation_style: onboardingProfile?.explanationStyle
       });
       aiAnalysisByProject = {
         ...aiAnalysisByProject,
@@ -1006,12 +1116,87 @@
     return `Login GitHub gagal (${code}). Silakan coba lagi.`;
   }
 
+  function startOnboardingAfterLogin() {
+    canCancelOnboarding = false;
+    activeView = 'onboarding';
+  }
+
+  function handleCompleteOnboarding(profile: UserOnboardingProfile) {
+    onboardingProfile = profile;
+    selectedLanguageId = profile.favoriteLanguage;
+    activeTrackLang = profile.favoriteLanguage;
+    canCancelOnboarding = false;
+
+    const activeProjects = projects.filter((p) => !p.trashed);
+    if (activeProjects.length === 0) {
+      const lang = getLanguageById(profile.favoriteLanguage);
+      const fileId = `file:${lang.defaultFileName}`;
+      const starterProj: ExCodeProject = {
+        id: `proj:starter-${lang.id}-${Date.now()}`,
+        name: lang.defaultFileName,
+        source: 'local',
+        nodes: [
+          {
+            id: fileId,
+            name: lang.defaultFileName,
+            path: lang.defaultFileName,
+            type: 'file',
+            parentId: null,
+            content: lang.starterCode
+          }
+        ],
+        openTabIds: [fileId],
+        activeFileId: fileId,
+        updatedAt: Date.now()
+      };
+      projects = [starterProj, ...projects];
+      handleOpenProject(starterProj.id, false);
+    }
+
+    homeTab = profile.mainGoal === 'bedah_repo' ? 'workspace' : 'learn';
+    activeView = 'home';
+  }
+
+  function handleOpenPreferredLanguage(langId: LanguageId) {
+    const lang = getLanguageById(langId);
+    const activeProjects = projects.filter((p) => !p.trashed);
+    const matchingProj = activeProjects.find((p) =>
+      p.nodes.some((n) => n.type === 'file' && detectLanguageFromFileName(n.name)?.id === lang.id)
+    );
+    if (matchingProj) {
+      handleOpenProject(matchingProj.id, true);
+      return;
+    }
+
+    const fileId = `file:${lang.defaultFileName}`;
+    const newProj: ExCodeProject = {
+      id: `proj:starter-${lang.id}-${Date.now()}`,
+      name: lang.defaultFileName,
+      source: 'local',
+      nodes: [
+        {
+          id: fileId,
+          name: lang.defaultFileName,
+          path: lang.defaultFileName,
+          type: 'file',
+          parentId: null,
+          content: lang.starterCode
+        }
+      ],
+      openTabIds: [fileId],
+      activeFileId: fileId,
+      updatedAt: Date.now()
+    };
+    projects = [newProj, ...projects];
+    handleOpenProject(newProj.id, true);
+  }
+
   async function handleLandingGoogleLogin() {
     landingAuthLoading = 'google';
     landingAuthError = '';
     try {
       appUser = await loginWithGoogle();
-      activeView = 'home';
+      startOnboardingAfterLogin();
     } catch (err: any) {
       landingAuthError = formatFirebaseAuthError(err);
     } finally {
@@ -1028,7 +1213,7 @@
       if (res.githubUser) {
         githubUser = res.githubUser;
       }
-      activeView = 'home';
+      startOnboardingAfterLogin();
     } catch (err: any) {
       landingAuthError = formatFirebaseAuthError(err);
     } finally {
@@ -1041,6 +1226,7 @@
     appUser = null;
     githubUser = null;
     githubAuthError = '';
+    canCancelOnboarding = false;
     activeView = 'landing';
   }
 
@@ -1079,8 +1265,8 @@
         }
         if (connected && githubUser) {
           githubAuthError = '';
-          activeView = 'home';
           homeTab = 'repos';
+          startOnboardingAfterLogin();
         }
       } catch {
         githubUser = null;
@@ -1103,8 +1289,16 @@
     }
     const nextProjects = loadStoredProjectsForScope(nextScope);
     const nextAi = loadStoredAiAnalysesForScope(nextScope);
+    const nextOnboarding = loadStoredOnboardingForScope(nextScope);
+    const nextProgress = loadStoredProgressForScope(nextScope);
     projects = nextProjects;
     aiAnalysisByProject = nextAi;
+    onboardingProfile = nextOnboarding;
+    learningProgress = nextProgress;
+    if (nextOnboarding) {
+      selectedLanguageId = resolvePreferredLanguageId(nextOnboarding);
+      activeTrackLang = nextOnboarding.favoriteLanguage;
+    }
 
     const firstActive = nextProjects.find((p) => !p.trashed) ?? nextProjects[0] ?? null;
     if (firstActive) {
@@ -1137,6 +1331,19 @@
     void loadAccountWorkspaceFromCloud(uid).then((cloud) => {
       if (cancelled || !cloud) return;
       if (resolveAccountScope(appUser, githubUser) !== `uid:${uid}`) return;
+      if (cloud.onboardingProfile && !onboardingProfile) {
+        onboardingProfile = cloud.onboardingProfile as UserOnboardingProfile;
+        selectedLanguageId = resolvePreferredLanguageId(onboardingProfile);
+        activeTrackLang = onboardingProfile.favoriteLanguage;
+      }
+      if (cloud.learningProgress) {
+        const lp = cloud.learningProgress as Partial<LearningProgressState>;
+        learningProgress = {
+          completedNodesByLang: { ...(lp.completedNodesByLang ?? {}), ...learningProgress.completedNodesByLang },
+          chestClaimedByLang: { ...(lp.chestClaimedByLang ?? {}), ...learningProgress.chestClaimedByLang },
+          jumpUnlockedByLang: { ...(lp.jumpUnlockedByLang ?? {}), ...learningProgress.jumpUnlockedByLang }
+        };
+      }
       if (cloud.projects.length > 0) {
         projects = cloud.projects as ExCodeProject[];
         if (cloud.aiAnalyses) {
@@ -1212,9 +1419,33 @@
       if (cloudSyncTimer) clearTimeout(cloudSyncTimer);
       const snapshotProjects = projects;
       const snapshotAi = aiAnalysisByProject;
+      const snapshotOnboarding = onboardingProfile;
+      const snapshotProgress = learningProgress;
       cloudSyncTimer = setTimeout(() => {
-        void saveAccountWorkspaceToCloud(uid, snapshotProjects, snapshotAi);
+        void saveAccountWorkspaceToCloud(uid, snapshotProjects, snapshotAi, snapshotOnboarding, snapshotProgress);
       }, 1200);
+    }
+  });
+
+  $effect(() => {
+    const scope = currentAccountScope;
+    try {
+      localStorage.setItem(`${PROGRESS_STORAGE_PREFIX}${scope}`, JSON.stringify(learningProgress));
+    } catch {
+      // Abaikan jika melebihi kuota localStorage
+    }
+  });
+
+  $effect(() => {
+    const scope = currentAccountScope;
+    try {
+      if (onboardingProfile) {
+        localStorage.setItem(`${ONBOARDING_STORAGE_PREFIX}${scope}`, JSON.stringify(onboardingProfile));
+      } else {
+        localStorage.removeItem(`${ONBOARDING_STORAGE_PREFIX}${scope}`);
+      }
+    } catch {
+      // Abaikan jika melebihi kuota localStorage
     }
   });
 
@@ -1267,6 +1498,16 @@
       activeView = 'home';
     }}
   />
+{:else if activeView === 'onboarding'}
+  <OnboardingWizard
+    userName={appUser?.displayName || (githubUser ? `@${githubUser.login}` : appUser?.email?.split('@')[0] || '')}
+    initialProfile={onboardingProfile}
+    onComplete={handleCompleteOnboarding}
+    onCancel={canCancelOnboarding ? () => {
+      canCancelOnboarding = false;
+      activeView = 'home';
+    } : undefined}
+  />
 {:else if activeView === 'home'}
   <LearnHome
     bind:activeTab={homeTab}
@@ -1277,17 +1518,21 @@
     {githubUser}
     {githubAuthError}
     {userRole}
+    {onboardingProfile}
+    {learningProgress}
+    {activeTrackLang}
     supportedLanguageCount={LANGUAGE_OPTIONS.length}
     {xp}
     {hearts}
     {streak}
     {completedLessons}
     {correctQuizzes}
-    {completedSamples}
-    {chestClaimed}
     {projects}
     {activeProjectId}
-    onStartSample={handleStartSampleLesson}
+    onChangeTrackLang={(langId) => (activeTrackLang = langId)}
+    onAnswerOutcome={handlePathAnswerOutcome}
+    onRestoreHearts={() => (hearts = 5)}
+    onCompletePathLesson={handleCompletePathLesson}
     onOpenVisualizer={() => {
       homeTab = 'workspace';
       activeView = 'home';
@@ -1316,7 +1561,12 @@
     onLoginGoogle={handleLandingGoogleLogin}
     onLoginGithub={handleLandingGithubLogin}
     onLogout={handleLogoutAll}
-    onClaimChest={handleClaimChest}
+    onRetakeOnboarding={() => {
+      canCancelOnboarding = true;
+      activeView = 'onboarding';
+    }}
+    onOpenPreferredLanguage={handleOpenPreferredLanguage}
+    onClaimUnitChest={handleClaimUnitChest}
   />
 {:else}
   <div class="h-screen flex flex-col justify-between bg-[#f8fafc] text-[#3c3c3c] overflow-hidden {isResizingConsole ? 'select-none' : ''}">

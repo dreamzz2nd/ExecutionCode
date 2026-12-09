@@ -114,3 +114,21 @@ func TestHandleGeminiExplainBlocks_Success(t *testing.T) {
 		t.Fatalf("unexpected block explanations: %+v", apiResp)
 	}
 }
+
+func TestBuildAnalyzePrompt_IncludesUserPreferences(t *testing.T) {
+	prompt := buildAnalyzePrompt(aiAnalyzeRequest{
+		Mode:             "file",
+		ProjectName:      "demo",
+		ActiveFile:       "main.py",
+		Code:             "print('halo')",
+		ExperienceLevel:  "pemula",
+		ExplanationStyle: "santai_analogi",
+	})
+
+	if !bytes.Contains([]byte(prompt), []byte("pemula dari nol")) {
+		t.Fatalf("expected prompt to include experience guidance, got: %s", prompt)
+	}
+	if !bytes.Contains([]byte(prompt), []byte("analogi sehari-hari")) {
+		t.Fatalf("expected prompt to include explanation style guidance, got: %s", prompt)
+	}
+}

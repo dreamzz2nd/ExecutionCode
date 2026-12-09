@@ -138,6 +138,8 @@ export function formatFirebaseAuthError(err: any): string {
 export async function loadAccountWorkspaceFromCloud(uid: string): Promise<{
   projects: any[];
   aiAnalyses?: Record<string, any>;
+  onboardingProfile?: any;
+  learningProgress?: any;
 } | null> {
   if (!uid) return null;
   try {
@@ -145,10 +147,15 @@ export async function loadAccountWorkspaceFromCloud(uid: string): Promise<{
     const snap = await getDoc(ref);
     if (!snap.exists()) return null;
     const data = snap.data();
-    if (Array.isArray(data?.projects)) {
+    const hasProjects = Array.isArray(data?.projects);
+    const hasOnboarding = data?.onboardingProfile && typeof data.onboardingProfile === 'object';
+    const hasProgress = data?.learningProgress && typeof data.learningProgress === 'object';
+    if (hasProjects || hasOnboarding || hasProgress) {
       return {
-        projects: data.projects,
-        aiAnalyses: data.aiAnalyses && typeof data.aiAnalyses === 'object' ? data.aiAnalyses : undefined
+        projects: hasProjects ? data.projects : [],
+        aiAnalyses: data.aiAnalyses && typeof data.aiAnalyses === 'object' ? data.aiAnalyses : undefined,
+        onboardingProfile: hasOnboarding ? data.onboardingProfile : undefined,
+        learningProgress: hasProgress ? data.learningProgress : undefined
       };
     }
     return null;
@@ -160,22 +167,27 @@ export async function loadAccountWorkspaceFromCloud(uid: string): Promise<{
 export async function saveAccountWorkspaceToCloud(
   uid: string,
   projects: any[],
-  aiAnalyses: Record<string, any>
+  aiAnalyses: Record<string, any>,
+  onboardingProfile?: any,
+  learningProgress?: any
 ): Promise<void> {
   if (!uid) return;
   try {
     const ref = doc(db, 'excode_workspaces', uid);
     // Batasi ukuran payload agar aman di Firestore (< 1MB)
     const compactProjects = projects.slice(0, 30);
-    await setDoc(
-      ref,
-      {
-        projects: compactProjects,
-        aiAnalyses,
-        updatedAt: Date.now()
-      },
-      { merge: true }
-    );
+    const payload: Record<string, any> = {
+      projects: compactProjects,
+      aiAnalyses,
+      updatedAt: Date.now()
+    };
+    if (onboardingProfile && typeof onboardingProfile === 'object') {
+      payload.onboardingProfile = onboardingProfile;
+    }
+    if (learningProgress && typeof learningProgress === 'object') {
+      payload.learningProgress = learningProgress;
+    }
+    await setDoc(ref, payload, { merge: true });
   } catch {
     // Abaikan diam-diam jika Firestore belum diaktifkan atau offline
   }

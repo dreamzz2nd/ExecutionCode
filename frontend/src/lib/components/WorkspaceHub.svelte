@@ -22,6 +22,7 @@
     projects: ExCodeProject[];
     activeProjectId: string | null;
     githubUser?: GithubUser | null;
+    preferredLanguageId?: LanguageId;
     onOpenProject: (projectId: string) => void;
     onCreateProject: (name: string, langId: LanguageId, withFolder?: boolean) => void;
     onOpenImportRepo: () => void;
@@ -37,6 +38,7 @@
     projects,
     activeProjectId,
     githubUser = null,
+    preferredLanguageId = 'javascript',
     onOpenProject,
     onCreateProject,
     onOpenImportRepo,
@@ -183,7 +185,7 @@
   function handleQuickCreate() {
     const trimmed = quickName.trim();
     const detected = trimmed ? detectLanguageFromFileName(trimmed) : null;
-    onCreateProject(trimmed || 'proyek-baru', detected?.id ?? 'javascript', true);
+    onCreateProject(trimmed || 'proyek-baru', detected?.id ?? preferredLanguageId, true);
     quickName = '';
   }
 

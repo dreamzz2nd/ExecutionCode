@@ -24,11 +24,13 @@ type aiFileSnippet struct {
 }
 
 type aiAnalyzeRequest struct {
-	Mode        string          `json:"mode"`
-	ProjectName string          `json:"project_name"`
-	ActiveFile  string          `json:"active_file,omitempty"`
-	Code        string          `json:"code,omitempty"`
-	Files       []aiFileSnippet `json:"files,omitempty"`
+	Mode             string          `json:"mode"`
+	ProjectName      string          `json:"project_name"`
+	ActiveFile       string          `json:"active_file,omitempty"`
+	Code             string          `json:"code,omitempty"`
+	Files            []aiFileSnippet `json:"files,omitempty"`
+	ExperienceLevel  string          `json:"experience_level,omitempty"`
+	ExplanationStyle string          `json:"explanation_style,omitempty"`
 }
 
 type aiFlowStep struct {
@@ -289,8 +291,10 @@ type aiBlockInput struct {
 }
 
 type aiExplainBlocksRequest struct {
-	FileName string         `json:"file_name"`
-	Blocks   []aiBlockInput `json:"blocks"`
+	FileName         string         `json:"file_name"`
+	Blocks           []aiBlockInput `json:"blocks"`
+	ExperienceLevel  string         `json:"experience_level,omitempty"`
+	ExplanationStyle string         `json:"explanation_style,omitempty"`
 }
 
 type aiBlockExplanation struct {
@@ -419,6 +423,9 @@ func handleGeminiExplainBlocks(w http.ResponseWriter, r *http.Request) {
 
 	var b strings.Builder
 	b.WriteString("Kamu adalah mentor ngoding yang ramah di ExCode. Untuk setiap blok/fungsi di bawah, JABARKAN isinya secara manusiawi dan mudah dimengerti (1-2 kalimat santai bahasa Indonesia sehari-hari).\n")
+	if guidance := buildStyleGuidance(req.ExperienceLevel, req.ExplanationStyle); guidance != "" {
+		b.WriteString(guidance)
+	}
 	b.WriteString("PENTING: Jangan cuma mengulang nama fungsi atau menulis 'Blok fungsi X'. Jabarkan langkah kerjanya di dalam (misal: mengosongkan wadah HTML dulu, lalu melooping setiap baris kode untuk ditampilkan ke layar) dan efeknya ke aplikasi!\n")
 	b.WriteString("Kembalikan HANYA JSON array: [{\"index\":0,\"explanation\":\"...\"}].\n")
 	b.WriteString(fmt.Sprintf("File: %s\n", req.FileName))
@@ -485,10 +492,41 @@ func resolveGeminiEndpoint(model, apiKey string) string {
 	)
 }
 
+func buildStyleGuidance(experienceLevel, explanationStyle string) string {
+	var parts []string
+	switch strings.TrimSpace(experienceLevel) {
+	case "pemula":
+		parts = append(parts, "Level pengguna: pemula dari nol — hindari istilah teknis berat tanpa penjelasan singkat.")
+	case "dasar":
+		parts = append(parts, "Level pengguna: paham dasar variabel & percabangan — jelaskan koneksi antar blok dengan jelas.")
+	case "menengah":
+		parts = append(parts, "Level pengguna: sudah terbiasa membuat proyek — boleh menyebut pola/struktur kode secara ringkas.")
+	case "mahir":
+		parts = append(parts, "Level pengguna: berpengalaman/pro — langsung sorot alur arsitektur, edge case, dan tanggung jawab fungsi.")
+	}
+	switch strings.TrimSpace(explanationStyle) {
+	case "santai_analogi":
+		parts = append(parts, "Gaya penjelasan pilihan pengguna: santai dengan analogi sehari-hari yang mudah dibayangkan.")
+	case "langkah_demi_langkah":
+		parts = append(parts, "Gaya penjelasan pilihan pengguna: detail langkah demi langkah mengikuti urutan eksekusi & perubahan data.")
+	case "teknis_ringkas":
+		parts = append(parts, "Gaya penjelasan pilihan pengguna: teknis, padat, dan langsung ke inti logika.")
+	case "contoh_nyata":
+		parts = append(parts, "Gaya penjelasan pilihan pengguna: fokus pada dampak nyata kode terhadap tampilan, data, atau pengalaman pengguna.")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, " ") + "\n"
+}
+
 func buildAnalyzePrompt(req aiAnalyzeRequest) string {
 	var b strings.Builder
 	b.WriteString("Kamu adalah mentor ngoding yang ramah dan asik di ExCode (seperti teman ngoding yang jago menjelaskan hal rumit jadi gampang dipahami).\n")
 	b.WriteString("Gunakan bahasa Indonesia sehari-hari yang santai, natural, manusiawi, dan enak dibaca oleh pemula maupun developer — hindari bahasa kaku seperti buku teks atau terjemahan mesin.\n")
+	if guidance := buildStyleGuidance(req.ExperienceLevel, req.ExplanationStyle); guidance != "" {
+		b.WriteString(guidance)
+	}
 	b.WriteString("Jelaskan apa sebenarnya yang dilakukan proyek/file ini, mulai dari mana programnya jalan pertama kali, fungsi-fungsi utamanya ngapain aja, dan mana bagian yang jalan satu per satu vs jalan barengan.\n\n")
 	b.WriteString("Kembalikan HANYA JSON valid dengan skema persis berikut:\n")
 	b.WriteString(`{

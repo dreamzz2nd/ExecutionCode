@@ -36,6 +36,8 @@ export interface AiAnalyzePayload {
   active_file?: string;
   code?: string;
   files?: Array<{ path: string; content: string }>;
+  experience_level?: string;
+  explanation_style?: string;
 }
 
 export async function analyzeCodeWithGemini(payload: AiAnalyzePayload): Promise<AiAnalysisResult> {
@@ -113,14 +115,17 @@ export interface AiBlockInput {
 
 export async function explainBlocksWithGemini(
   fileName: string,
-  blocks: AiBlockInput[]
+  blocks: AiBlockInput[],
+  prefs?: { experience_level?: string; explanation_style?: string }
 ): Promise<Record<number, string>> {
   const res = await fetch('/api/ai/explain-blocks', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       file_name: fileName,
-      blocks: blocks.slice(0, 14)
+      blocks: blocks.slice(0, 14),
+      experience_level: prefs?.experience_level,
+      explanation_style: prefs?.explanation_style
     })
   });
 

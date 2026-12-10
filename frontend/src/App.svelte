@@ -1395,13 +1395,55 @@
     return `Login GitHub gagal (${code}). Silakan coba lagi.`;
   }
 
-  function startOnboardingAfterLogin() {
+  async function startOnboardingAfterLogin(targetUser?: AppAuthUser | null, targetGh?: GithubUser | null) {
+    const scope = resolveAccountScope(targetUser ?? appUser, targetGh ?? githubUser);
+    const localExisting = loadStoredOnboardingForScope(scope);
+    if (localExisting) {
+      onboardingProfile = localExisting;
+      selectedLanguageId = resolvePreferredLanguageId(localExisting);
+      activeTrackLang = localExisting.favoriteLanguage;
+      canCancelOnboarding = false;
+      activeView = 'home';
+      return;
+    }
+
+    const uid = (targetUser ?? appUser)?.uid;
+    if (uid) {
+      try {
+        const cloud = await Promise.race([
+          loadAccountWorkspaceFromCloud(uid),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500))
+        ]);
+        if (cloud?.onboardingProfile) {
+          const cloudProfile = cloud.onboardingProfile as UserOnboardingProfile;
+          onboardingProfile = cloudProfile;
+          selectedLanguageId = resolvePreferredLanguageId(cloudProfile);
+          activeTrackLang = cloudProfile.favoriteLanguage;
+          try {
+            localStorage.setItem(`${ONBOARDING_STORAGE_PREFIX}${scope}`, JSON.stringify(cloudProfile));
+          } catch {
+            // abaikan
+          }
+          canCancelOnboarding = false;
+          activeView = 'home';
+          return;
+        }
+      } catch {
+        // lanjut ke onboarding jika gagal memuat cloud
+      }
+    }
+
     canCancelOnboarding = false;
     activeView = 'onboarding';
   }
 
   function handleCompleteOnboarding(profile: UserOnboardingProfile) {
     onboardingProfile = profile;
+    try {
+      localStorage.setItem(`${ONBOARDING_STORAGE_PREFIX}${currentAccountScope}`, JSON.stringify(profile));
+    } catch {
+      // abaikan
+    }
     selectedLanguageId = profile.favoriteLanguage;
     activeTrackLang = profile.favoriteLanguage;
     canCancelOnboarding = false;
@@ -1474,8 +1516,10 @@
     landingAuthLoading = 'google';
     landingAuthError = '';
     try {
-      appUser = await loginWithGoogle();
-      startOnboardingAfterLogin();
+      const loggedInUser = await loginWithGoogle();
+      appUser = loggedInUser;
+      saveCachedAppUser(loggedInUser);
+      await startOnboardingAfterLogin(loggedInUser, githubUser);
     } catch (err: any) {
       landingAuthError = formatFirebaseAuthError(err);
     } finally {
@@ -1489,10 +1533,11 @@
     try {
       const res = await loginWithGithubFirebase();
       appUser = res.appUser;
+      saveCachedAppUser(res.appUser);
       if (res.githubUser) {
         githubUser = res.githubUser;
       }
-      startOnboardingAfterLogin();
+      await startOnboardingAfterLogin(res.appUser, res.githubUser || githubUser);
     } catch (err: any) {
       landingAuthError = formatFirebaseAuthError(err);
     } finally {
@@ -1563,7 +1608,7 @@
         if (connected && githubUser) {
           githubAuthError = '';
           homeTab = 'repos';
-          startOnboardingAfterLogin();
+          void startOnboardingAfterLogin(appUser, githubUser);
         }
       } catch {
         githubUser = null;

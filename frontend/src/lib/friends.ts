@@ -546,12 +546,47 @@ export async function markUserOffline(userId: string, isFirebaseAuth: boolean): 
 
 // ================= SEARCH REGISTERED USERS =================
 
+const DIRECTORY_CACHE_TTL_MS = 45_000;
+let directoryCache: {
+  userId: string;
+  fetchedAt: number;
+  users: FriendProfile[];
+} | null = null;
+
+function filterAndSortDirectory(users: FriendProfile[], q: string): FriendProfile[] {
+  const list = users.filter((u) => {
+    if (!q) return true;
+    return (
+      u.username.toLowerCase().includes(q) ||
+      u.displayName.toLowerCase().includes(q) ||
+      (u.email && u.email.toLowerCase().includes(q))
+    );
+  });
+
+  return list.sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'online' ? -1 : 1;
+    return b.stats.xp - a.stats.xp;
+  });
+}
+
 export async function searchRegisteredUsers(
   currentUserId: string,
   queryText: string,
-  isFirebaseAuth: boolean
+  isFirebaseAuth: boolean,
+  options?: { forceRefresh?: boolean }
 ): Promise<FriendProfile[]> {
   const q = queryText.trim().toLowerCase().replace(/^@+/, '');
+
+  // Return cached directory immediately if still fresh (< 45s)
+  if (
+    !options?.forceRefresh &&
+    directoryCache &&
+    directoryCache.userId === currentUserId &&
+    Date.now() - directoryCache.fetchedAt < DIRECTORY_CACHE_TTL_MS
+  ) {
+    return filterAndSortDirectory(directoryCache.users, q);
+  }
+
   const merged = new Map<string, FriendProfile>();
 
   // 1. Shared local registered accounts on this browser
@@ -565,52 +600,57 @@ export async function searchRegisteredUsers(
     }
   }
 
-  // 2. Cloud Firestore directory (semua user Firebase yang terdaftar)
-  if (isFirebaseAuth) {
-    const cloudUsers = await listCloudRegisteredUsers(currentUserId);
-    if (cloudUsers) {
-      for (const cu of cloudUsers) {
-        const mapped = mapCloudUserToFriend(cu);
+  // 2 & 3. Jalankan Firestore & Backend secara paralel dengan batas waktu singkat
+  const cloudPromise = isFirebaseAuth
+    ? withTimeout(listCloudRegisteredUsers(currentUserId), 3000, null)
+    : Promise.resolve(null);
+
+  const backendPromise = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    try {
+      const res = await fetch(
+        `/api/friends/search?user_id=${encodeURIComponent(currentUserId)}&q=`,
+        { signal: controller.signal }
+      );
+      if (!res.ok) return null;
+      const json = await res.json().catch(() => null);
+      return json?.success && Array.isArray(json.data?.users) ? json.data.users : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+
+  const [cloudUsers, backendUsers] = await Promise.all([cloudPromise, backendPromise]);
+
+  if (cloudUsers) {
+    for (const cu of cloudUsers) {
+      const mapped = mapCloudUserToFriend(cu);
+      saveSharedUser(mapped);
+      merged.set(mapped.id, mapped);
+    }
+  }
+
+  if (backendUsers) {
+    for (const raw of backendUsers) {
+      const mapped = mapServerFriend(raw);
+      if (mapped.id && mapped.id !== currentUserId) {
         saveSharedUser(mapped);
         merged.set(mapped.id, mapped);
       }
     }
   }
 
-  // 3. Go Backend directory (jika tersedia)
-  try {
-    const res = await fetch(
-      `/api/friends/search?user_id=${encodeURIComponent(currentUserId)}&q=${encodeURIComponent(q)}`
-    );
-    if (res.ok) {
-      const json = await res.json().catch(() => null);
-      if (json?.success && Array.isArray(json.data?.users)) {
-        for (const raw of json.data.users) {
-          const mapped = mapServerFriend(raw);
-          if (mapped.id && mapped.id !== currentUserId) {
-            saveSharedUser(mapped);
-            merged.set(mapped.id, mapped);
-          }
-        }
-      }
-    }
-  } catch {
-    // ignore if backend not updated
-  }
+  const allUsers = Array.from(merged.values());
+  directoryCache = {
+    userId: currentUserId,
+    fetchedAt: Date.now(),
+    users: allUsers
+  };
 
-  const list = Array.from(merged.values()).filter((u) => {
-    if (!q) return true;
-    return (
-      u.username.toLowerCase().includes(q) ||
-      u.displayName.toLowerCase().includes(q) ||
-      (u.email && u.email.toLowerCase().includes(q))
-    );
-  });
-
-  return list.sort((a, b) => {
-    if (a.status !== b.status) return a.status === 'online' ? -1 : 1;
-    return b.stats.xp - a.stats.xp;
-  });
+  return filterAndSortDirectory(allUsers, q);
 }
 
 function pickFresherUserProfile(existing: FriendProfile | undefined, incoming: FriendProfile): FriendProfile {

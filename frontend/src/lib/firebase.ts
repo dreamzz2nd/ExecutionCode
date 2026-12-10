@@ -247,6 +247,8 @@ export interface CloudFriendshipRecord {
   toUserId: string;
   participants: string[];
   status: 'pending' | 'accepted';
+  fromProfile?: CloudUserRecord;
+  toProfile?: CloudUserRecord;
   createdAt: number;
   updatedAt: number;
 }
@@ -369,9 +371,13 @@ export function subscribeCloudFriendships(
 
 export async function sendCloudFriendRequest(
   fromUserId: string,
-  toUserId: string
-): Promise<'accepted' | 'pending' | null> {
-  if (!fromUserId || !toUserId || fromUserId === toUserId) return null;
+  toUserId: string,
+  fromProfile?: CloudUserRecord,
+  toProfile?: CloudUserRecord
+): Promise<{ status: 'accepted' | 'pending' | null; error?: string }> {
+  if (!fromUserId || !toUserId || fromUserId === toUserId) {
+    return { status: null, error: 'ID pengguna tidak valid' };
+  }
   try {
     const pairId = makeFriendshipPairId(fromUserId, toUserId);
     const ref = doc(db, 'excode_friendships', pairId);
@@ -381,12 +387,12 @@ export async function sendCloudFriendRequest(
       const existing = await getDoc(ref);
       if (existing.exists()) {
         const data = existing.data() as CloudFriendshipRecord;
-        if (data.status === 'accepted') return 'accepted';
+        if (data.status === 'accepted') return { status: 'accepted' };
         if (data.fromUserId === toUserId && data.toUserId === fromUserId) {
           await setDoc(ref, { status: 'accepted', updatedAt: now }, { merge: true });
-          return 'accepted';
+          return { status: 'accepted' };
         }
-        return 'pending';
+        return { status: 'pending' };
       }
     } catch {
       // Lanjut buat dokumen baru jika baca dokumen yang belum ada ditolak rule
@@ -399,13 +405,15 @@ export async function sendCloudFriendRequest(
       toUserId,
       participants,
       status: 'pending',
+      ...(fromProfile ? { fromProfile } : {}),
+      ...(toProfile ? { toProfile } : {}),
       createdAt: now,
       updatedAt: now
     };
     await setDoc(ref, record);
-    return 'pending';
-  } catch {
-    return null;
+    return { status: 'pending' };
+  } catch (err: any) {
+    return { status: null, error: err?.code || err?.message || 'firestore_write_failed' };
   }
 }
 

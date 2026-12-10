@@ -55,6 +55,7 @@
     outgoingRequests?: FriendRequestItem[];
     cloudRuleWarning?: boolean;
     openRequestsSignal?: number;
+    incomingMessageSignal?: number;
     onRefreshFriendships?: (forceCloud?: boolean) => Promise<void>;
     onRespondFriendRequest?: (pairId: string, action: 'accept' | 'reject' | 'remove') => Promise<void>;
     onLoginGoogle?: () => void;
@@ -83,6 +84,7 @@
     outgoingRequests = [],
     cloudRuleWarning = false,
     openRequestsSignal = 0,
+    incomingMessageSignal = 0,
     onRefreshFriendships,
     onRespondFriendRequest,
     onLoginGoogle,
@@ -108,6 +110,7 @@
   // Modal Cek Request Pertemanan
   let showRequestsModal = $state(false);
   let isCheckingRequests = $state(false);
+  let lastCheckedLabel = $state('');
 
   // Pengaturan handle & bio sendiri
   let showHandleEditor = $state(false);
@@ -188,11 +191,33 @@
     });
   }
 
+  function buildMyProfile(): FriendProfile {
+    return {
+      id: accountScope,
+      username: myUsername || deriveDefaultUsername(currentUserName, currentUserEmail, currentGithubLogin, accountScope),
+      displayName: currentUserName,
+      email: currentUserEmail,
+      avatarUrl: currentUserAvatar,
+      status: 'online',
+      lastActiveAt: Date.now(),
+      bio: myBio,
+      badges: [],
+      profileTheme: myProfileTheme,
+      stats: buildMyStats()
+    };
+  }
+
   async function openRequestsChecker() {
     showRequestsModal = true;
     isCheckingRequests = true;
     try {
       await syncPresenceAndDirectory(true);
+      const now = new Date();
+      lastCheckedLabel = `Terakhir dicek ${now.toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      })}`;
     } finally {
       isCheckingRequests = false;
     }
@@ -256,6 +281,7 @@
   // Real-time chat subscription untuk teman terpilih
   $effect(() => {
     const peer = selectedFriend;
+    const _signal = incomingMessageSignal;
     if (!isLoggedIn || !peer || accountScope === 'guest') return;
 
     const initialLocal = loadLocalMessagesForPair(accountScope, peer.id);
@@ -358,8 +384,14 @@
 
   async function handleSendRequestToUser(targetUser: FriendProfile) {
     addFriendFeedback = '';
-    const status = await sendRealFriendRequest(accountScope, targetUser, isFirebaseAuth);
-    if (status === 'accepted') {
+    const res = await sendRealFriendRequest(buildMyProfile(), targetUser, isFirebaseAuth);
+    if (!res.cloudSaved && !res.backendSaved) {
+      addFriendFeedback = res.cloudError
+        ? `Gagal mengirim ke server (${res.cloudError}). Pastikan aturan Firestore atau relay backend aktif.`
+        : 'Permintaan hanya tersimpan di browser ini. Pastikan aturan Firestore/relay aktif agar akun tujuan menerimanya.';
+      return;
+    }
+    if (res.status === 'accepted') {
       addFriendFeedback = `Kamu dan ${targetUser.displayName} sekarang berteman!`;
       sound.playFanfare();
     } else {
@@ -1285,10 +1317,15 @@
       <div class="p-5 space-y-5 max-h-[70vh] overflow-y-auto">
         <!-- Permintaan Masuk -->
         <div class="space-y-2.5">
-          <div class="flex items-center justify-between">
-            <p class="text-xs font-black uppercase tracking-wider text-amber-600">
-              Permintaan Masuk ({incomingRequests.length})
-            </p>
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <p class="text-xs font-black uppercase tracking-wider text-amber-600">
+                Permintaan Masuk ({incomingRequests.length})
+              </p>
+              {#if lastCheckedLabel && !isCheckingRequests}
+                <p class="text-[11px] font-bold text-gray-400">{lastCheckedLabel}</p>
+              {/if}
+            </div>
             <button
               type="button"
               disabled={isCheckingRequests}

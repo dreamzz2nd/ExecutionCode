@@ -95,10 +95,36 @@ var friendsStore = struct {
 	directory   map[string]FriendProfile
 	friendships map[string]FriendshipRecord // pairID -> record
 	messages    map[string][]PrivateMessage // pairID -> messages
+	subscribers map[string]map[chan string]struct{}
 }{
 	directory:   make(map[string]FriendProfile),
 	friendships: make(map[string]FriendshipRecord),
 	messages:    make(map[string][]PrivateMessage),
+	subscribers: make(map[string]map[chan string]struct{}),
+}
+
+func pushFriendsSSE(userID string, payload map[string]any) {
+	if userID == "" {
+		return
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	msg := string(raw)
+	friendsStore.RLock()
+	subs := friendsStore.subscribers[userID]
+	targets := make([]chan string, 0, len(subs))
+	for ch := range subs {
+		targets = append(targets, ch)
+	}
+	friendsStore.RUnlock()
+	for _, ch := range targets {
+		select {
+		case ch <- msg:
+		default:
+		}
+	}
 }
 
 func conversationKey(a, b string) string {
@@ -127,6 +153,68 @@ func registerFriendsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/friends/add", enableCORS(handleFriendsAdd))
 	mux.HandleFunc("/api/friends/respond", enableCORS(handleFriendsRespond))
 	mux.HandleFunc("/api/friends/messages", enableCORS(handleFriendsMessages))
+	mux.HandleFunc("/api/friends/stream", enableCORS(handleFriendsStream))
+}
+
+func handleFriendsStream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		sendJSON(w, http.StatusMethodNotAllowed, Response{Success: false, Message: "Metode harus GET"})
+		return
+	}
+	userID := strings.TrimSpace(r.URL.Query().Get("user_id"))
+	if userID == "" {
+		sendJSON(w, http.StatusBadRequest, Response{Success: false, Message: "user_id wajib diisi"})
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		sendJSON(w, http.StatusInternalServerError, Response{Success: false, Message: "Streaming tidak didukung"})
+		return
+	}
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	ch := make(chan string, 16)
+	friendsStore.Lock()
+	if friendsStore.subscribers[userID] == nil {
+		friendsStore.subscribers[userID] = make(map[chan string]struct{})
+	}
+	friendsStore.subscribers[userID][ch] = struct{}{}
+	friendsStore.Unlock()
+
+	defer func() {
+		friendsStore.Lock()
+		if subs := friendsStore.subscribers[userID]; subs != nil {
+			delete(subs, ch)
+			if len(subs) == 0 {
+				delete(friendsStore.subscribers, userID)
+			}
+		}
+		friendsStore.Unlock()
+	}()
+
+	_, _ = fmt.Fprintf(w, "data: {\"type\":\"connected\"}\n\n")
+	flusher.Flush()
+
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case payload := <-ch:
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
+			flusher.Flush()
+		case <-ticker.C:
+			_, _ = fmt.Fprintf(w, ": keepalive\n\n")
+			flusher.Flush()
+		}
+	}
 }
 
 func handleFriendsList(w http.ResponseWriter, r *http.Request) {
@@ -391,6 +479,9 @@ func handleFriendsAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	friendsStore.friendships[pairID] = rec
 
+	go pushFriendsSSE(matched.ID, map[string]any{"type": "friend_request", "pair_id": pairID, "from_user_id": userID})
+	go pushFriendsSSE(userID, map[string]any{"type": "friends_update", "pair_id": pairID})
+
 	sendJSON(w, http.StatusOK, Response{
 		Success: true,
 		Message: "Permintaan pertemanan terkirim",
@@ -439,9 +530,13 @@ func handleFriendsRespond(w http.ResponseWriter, r *http.Request) {
 		rec.Status = "accepted"
 		rec.UpdatedAt = time.Now().UnixMilli()
 		friendsStore.friendships[pairID] = rec
+		go pushFriendsSSE(rec.FromUserID, map[string]any{"type": "friends_update", "pair_id": pairID})
+		go pushFriendsSSE(rec.ToUserID, map[string]any{"type": "friends_update", "pair_id": pairID})
 		sendJSON(w, http.StatusOK, Response{Success: true, Message: "Permintaan pertemanan diterima", Data: map[string]any{"friendship": rec}})
 	case "reject", "remove":
 		delete(friendsStore.friendships, pairID)
+		go pushFriendsSSE(rec.FromUserID, map[string]any{"type": "friends_update", "pair_id": pairID})
+		go pushFriendsSSE(rec.ToUserID, map[string]any{"type": "friends_update", "pair_id": pairID})
 		sendJSON(w, http.StatusOK, Response{Success: true, Message: "Pertemanan dihapus"})
 	default:
 		sendJSON(w, http.StatusBadRequest, Response{Success: false, Message: "Aksi tidak valid"})
@@ -505,6 +600,9 @@ func handleFriendsMessages(w http.ResponseWriter, r *http.Request) {
 			friendsStore.messages[key] = friendsStore.messages[key][len(friendsStore.messages[key])-200:]
 		}
 		friendsStore.Unlock()
+
+		go pushFriendsSSE(receiverID, map[string]any{"type": "private_message", "sender_id": senderID, "message": msg})
+		go pushFriendsSSE(senderID, map[string]any{"type": "private_message", "sender_id": senderID, "message": msg})
 
 		sendJSON(w, http.StatusOK, Response{
 			Success: true,

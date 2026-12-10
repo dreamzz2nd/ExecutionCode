@@ -41,7 +41,10 @@
     registerAndHeartbeatUser,
     resolveFriendshipsSnapshot,
     respondRealFriendRequest,
+    saveLocalMessageForPair,
+    subscribeBackendFriendsStream,
     subscribeFriendshipsRealtime,
+    subscribeLocalFriendsBroadcast,
     type FriendProfile,
     type FriendRequestItem
   } from '../friends';
@@ -189,6 +192,7 @@
   let cloudFriendshipRecords = $state<CloudFriendshipRecord[] | null>(null);
   let cloudRuleWarning = $state(false);
   let openFriendRequestsSignal = $state(0);
+  let incomingMessageSignal = $state(0);
   let popupFriendRequest = $state<FriendRequestItem | null>(null);
   const seenPopupPairIds = new Set<string>();
 
@@ -267,18 +271,19 @@
       isFirebaseAuth: isFb
     });
 
-    if (isFb && !regRes.cloudOk && !regRes.backendOk) {
-      cloudRuleWarning = true;
-    } else if (regRes.cloudOk || regRes.backendOk) {
-      cloudRuleWarning = false;
-    }
-
     const snap = await resolveFriendshipsSnapshot(
       accountScope,
       forceCloud ? null : cloudFriendshipRecords,
       isFb,
       forceCloud
     );
+
+    if (isFb && (!regRes.cloudOk || !snap.cloudOk) && !regRes.backendOk) {
+      cloudRuleWarning = true;
+    } else if ((regRes.cloudOk && snap.cloudOk) || regRes.backendOk) {
+      cloudRuleWarning = false;
+    }
+
     friendsList = snap.friends;
     incomingFriendRequests = snap.incomingRequests;
     outgoingFriendRequests = snap.outgoingRequests;
@@ -322,7 +327,7 @@
   $effect(() => {
     if (!isLoggedIn || accountScope === 'guest') return;
     const isFb = Boolean(appUser?.uid);
-    const unsub = subscribeFriendshipsRealtime(
+    const unsubCloud = subscribeFriendshipsRealtime(
       accountScope,
       isFb,
       (records) => {
@@ -335,10 +340,39 @@
         });
       },
       () => {
-        cloudRuleWarning = true;
+        // Ignore rule error if backend relay works; tracked via snap.cloudOk
       }
     );
-    return () => unsub();
+
+    const unsubSSE = subscribeBackendFriendsStream(accountScope, (ev) => {
+      if (ev.type === 'friend_request' || ev.type === 'friends_update') {
+        void refreshFriendshipsAndPresence(true);
+      } else if (ev.type === 'private_message' && ev.message) {
+        const m = ev.message;
+        saveLocalMessageForPair(accountScope, m.sender_id === accountScope ? m.receiver_id : m.sender_id, {
+          id: String(m.id),
+          senderId: String(m.sender_id),
+          receiverId: String(m.receiver_id),
+          text: String(m.text),
+          createdAt: Number(m.created_at) || Date.now(),
+          read: false
+        });
+        incomingMessageSignal += 1;
+        updateIncomingPopupAndBadge(friendsList, incomingFriendRequests, accountScope);
+      }
+    });
+
+    const unsubBroadcast = subscribeLocalFriendsBroadcast((ev) => {
+      if (ev?.type === 'friend_request' || ev?.type === 'friends_update') {
+        void refreshFriendshipsAndPresence(false);
+      }
+    });
+
+    return () => {
+      unsubCloud();
+      unsubSSE();
+      unsubBroadcast();
+    };
   });
 
   onMount(() => {
@@ -1201,6 +1235,7 @@
           outgoingRequests={outgoingFriendRequests}
           {cloudRuleWarning}
           openRequestsSignal={openFriendRequestsSignal}
+          {incomingMessageSignal}
           onRefreshFriendships={refreshFriendshipsAndPresence}
           onRespondFriendRequest={handleRespondFriendRequest}
           {onLoginGoogle}

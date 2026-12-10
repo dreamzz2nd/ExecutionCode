@@ -3,6 +3,8 @@
   import UserAvatar from './UserAvatar.svelte';
   import TechIcon from './TechIcon.svelte';
   import { getLanguageById, type LanguageId } from '../languages';
+  import { computeUserAchievements } from '../achievements';
+  import { getLanguageLabel } from '../onboarding';
   import { sound } from '../audio';
   import {
     buildDiscordThemeStyles,
@@ -126,6 +128,12 @@
   let chatScrollEl = $state<HTMLDivElement | null>(null);
   let detailPaneEl = $state<HTMLDivElement | null>(null);
   let miniProfileFriend = $state<FriendProfile | null>(null);
+  let viewingProfileFriend = $state<FriendProfile | null>(null);
+  const activeViewingProfile = $derived(
+    viewingProfileFriend
+      ? (friends.find((f) => f.id === viewingProfileFriend!.id) ?? viewingProfileFriend)
+      : null
+  );
 
   // Muat meta profil (username/bio) per scope & bersihkan sisa data dummy lama
   let lastScope = '';
@@ -145,6 +153,7 @@
       addFriendFeedback = '';
       sentPendingIds = [];
       showRequestsModal = false;
+      viewingProfileFriend = null;
     }
   });
 
@@ -188,6 +197,8 @@
       displayName: currentUserName,
       email: currentUserEmail,
       avatarUrl: currentUserAvatar,
+      githubLogin: currentGithubLogin,
+      selectedLanguages: [myFavoriteLang],
       bio: myBio,
       profileTheme: myProfileTheme,
       stats: buildMyStats(),
@@ -202,6 +213,8 @@
       displayName: currentUserName,
       email: currentUserEmail,
       avatarUrl: currentUserAvatar,
+      githubLogin: currentGithubLogin,
+      selectedLanguages: [myFavoriteLang],
       status: 'online',
       lastActiveAt: Date.now(),
       bio: myBio,
@@ -385,9 +398,16 @@
     miniProfileFriend = friend;
   }
 
+  function openFriendFullProfile(friend: FriendProfile) {
+    selectedFriendId = friend.id;
+    viewingProfileFriend = friend;
+    miniProfileFriend = null;
+  }
+
   function selectFriend(friend: FriendProfile, tab?: 'chat' | 'stats') {
     selectedFriendId = friend.id;
     miniProfileFriend = null;
+    viewingProfileFriend = null;
     if (tab) detailTab = tab;
     if (!tab || tab === 'chat') {
       markThreadRead(friend.id);
@@ -564,6 +584,164 @@
       {/if}
     </div>
   </div>
+{:else if activeViewingProfile}
+{@const fp = activeViewingProfile}
+{@const fpTheme = buildDiscordThemeStyles(fp.profileTheme)}
+{@const fpLangs = (fp.selectedLanguages && fp.selectedLanguages.length > 0 ? fp.selectedLanguages : [fp.stats.favoriteLanguage]).filter((l) => l && l !== 'none')}
+{@const fpAchievements = computeUserAchievements({
+  xp: fp.stats.xp,
+  streak: fp.stats.streak,
+  completedLessons: fp.stats.completedLessons,
+  correctQuizzes: fp.stats.correctQuizzes,
+  hasGithub: Boolean(fp.githubLogin)
+})}
+{@const fpDisplayedStreak = fp.stats.streak >= 3 ? fp.stats.streak : 0}
+<div class="space-y-4">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <button
+      type="button"
+      onclick={() => (viewingProfileFriend = null)}
+      class="duo-btn duo-outline px-4 py-2 text-xs bg-white!"
+    >
+      ← Kembali ke Daftar Teman
+    </button>
+    <button
+      type="button"
+      onclick={() => selectFriend(fp, 'chat')}
+      class="duo-btn duo-blue px-4 py-2 text-xs gap-1.5"
+    >
+      <span>💬</span>
+      <span>Kirim Pesan</span>
+    </button>
+  </div>
+
+  <div
+    class="duo-card overflow-hidden space-y-0"
+    style="background: {fpTheme.cardSurfaceBg}; border-color: {fpTheme.cardBorderColor};"
+  >
+    <div class="h-24 sm:h-28 px-6 pt-4 flex items-start justify-between relative" style="background: {fpTheme.bannerGradient};">
+      <span class="px-2.5 py-1 rounded-full bg-black/20 text-white text-[10px] font-black uppercase tracking-wider">
+        🎨 {getThemePresetName(fpTheme.theme)}
+      </span>
+      <span class="px-2.5 py-1 rounded-full text-[10px] font-black uppercase {fp.status === 'online' ? 'bg-white/95 text-[#58a700]' : 'bg-black/30 text-white'}">
+        ● {fp.status === 'online' ? 'Online' : formatLastSeen(fp.lastActiveAt, fp.status)}
+      </span>
+    </div>
+
+    <div class="px-6 pb-6 space-y-5">
+      <div class="flex flex-wrap items-end justify-between gap-4">
+        <div class="flex flex-wrap items-end gap-4">
+          <div class="-mt-10 relative z-10 shrink-0">
+            <UserAvatar
+              src={fp.avatarUrl}
+              alt={fp.displayName}
+              sizeClass="w-20 h-20"
+              borderClass="border-4 border-white shadow-sm"
+            />
+          </div>
+          <div class="pt-2">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2 class="text-xl font-black text-gray-800">{fp.displayName}</h2>
+              <span class="px-2 py-0.5 rounded-full bg-purple-100 text-purple-700 text-[10px] font-black uppercase">
+                {fp.stats.rankTitle}
+              </span>
+            </div>
+            <p class="text-xs font-bold text-gray-500">@{fp.username}</p>
+            <p class="text-xs font-bold text-gray-600 mt-1">{fp.bio}</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Statistik Utama Pengguna -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="p-3.5 rounded-2xl border-2 border-orange-200 bg-white text-center">
+          <p class="text-xl font-black text-orange-500">🔥 {fpDisplayedStreak} Hari</p>
+          <p class="text-[11px] font-bold text-gray-400 mt-0.5">Streak Pengguna</p>
+        </div>
+        <div class="p-3.5 rounded-2xl border-2 border-emerald-200 bg-white text-center">
+          <p class="text-xl font-black text-[#58a700]">{fp.stats.completedLessons}</p>
+          <p class="text-[11px] font-bold text-gray-400 mt-0.5">Total Pelajaran</p>
+        </div>
+        <div class="p-3.5 rounded-2xl border-2 border-sky-200 bg-white text-center">
+          <p class="text-xl font-black text-[#1899d6]">💎 {fp.stats.xp}</p>
+          <p class="text-[11px] font-bold text-gray-400 mt-0.5">Diamond / EXP</p>
+        </div>
+        <div class="p-3.5 rounded-2xl border-2 border-purple-200 bg-white text-center">
+          <p class="text-xl font-black text-purple-600">{fp.stats.correctQuizzes}</p>
+          <p class="text-[11px] font-bold text-gray-400 mt-0.5">Kuis Benar</p>
+        </div>
+      </div>
+
+      <!-- Akun GitHub (jika menggunakan GitHub) -->
+      {#if fp.githubLogin}
+        <div class="p-4 rounded-2xl border-2 border-gray-200 bg-white flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-full bg-gray-900 text-white flex items-center justify-center shrink-0">
+              <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
+            </div>
+            <div>
+              <p class="text-xs font-black text-gray-800">Akun GitHub: @{fp.githubLogin}</p>
+              <p class="text-[11px] font-bold text-emerald-600">Terhubung dengan GitHub</p>
+            </div>
+          </div>
+          <a
+            href={`https://github.com/${encodeURIComponent(fp.githubLogin)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="duo-btn duo-outline px-3 py-1.5 text-xs bg-white!"
+          >
+            Buka GitHub ↗
+          </a>
+        </div>
+      {/if}
+
+      <!-- Bahasa Pemrograman yang Dipilih -->
+      <div class="p-4 rounded-2xl border-2 border-gray-200 bg-white space-y-2.5">
+        <h3 class="text-sm font-black text-gray-800">Bahasa Pemrograman yang Dipilih</h3>
+        <div class="flex flex-wrap gap-2">
+          {#each fpLangs as langId}
+            {@const info = getLanguageById(langId as LanguageId)}
+            <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 border border-sky-200 text-xs font-black text-[#1899d6]">
+              <TechIcon name={info.defaultFileName} sizeClass="w-4 h-4" />
+              <span>{getLanguageLabel(langId)}</span>
+              {#if langId === fp.stats.favoriteLanguage}
+                <span class="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[9px] font-black uppercase">Favorit</span>
+              {/if}
+            </span>
+          {/each}
+        </div>
+      </div>
+
+      <!-- Achievement Pengguna -->
+      <div class="p-4 rounded-2xl border-2 border-gray-200 bg-white space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-sm font-black text-gray-800">Achievement</h3>
+          <span class="text-xs font-black text-[#58a700]">
+            {fpAchievements.filter((a) => a.unlocked).length} / {fpAchievements.length} Terbuka
+          </span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {#each fpAchievements as ach}
+            <div class="p-3 rounded-2xl border-2 flex items-center gap-3 {ach.unlocked ? 'border-[#58cc02] bg-[#f7ffe5]' : 'border-gray-200 bg-gray-50 opacity-75'}">
+              <div class="w-10 h-10 rounded-xl flex items-center justify-center text-lg shrink-0 {ach.unlocked ? 'bg-[#58cc02]/15' : 'bg-gray-200 grayscale'}">
+                {ach.icon}
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center justify-between gap-1">
+                  <p class="text-xs font-black text-gray-800 truncate">{ach.title}</p>
+                  <span class="text-[10px] font-black shrink-0 {ach.unlocked ? 'text-[#58a700]' : 'text-gray-400'}">
+                    {ach.unlocked ? '✓' : ach.progressLabel}
+                  </span>
+                </div>
+                <p class="text-[11px] font-bold text-gray-500 leading-snug">{ach.description}</p>
+              </div>
+            </div>
+          {/each}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
 {:else}
 <div class="space-y-5">
   <!-- Header Daftar Teman -->
@@ -1330,7 +1508,7 @@
             <p class="text-[10px] font-extrabold text-gray-500">EXP</p>
           </div>
           <div class="p-2.5 rounded-2xl bg-orange-50 border border-orange-200 text-center">
-            <p class="text-base font-black text-orange-500">{mp.stats.streak}h</p>
+            <p class="text-base font-black text-orange-500">{mp.stats.streak >= 3 ? mp.stats.streak : 0}h</p>
             <p class="text-[10px] font-extrabold text-gray-500">Streak</p>
           </div>
           <div class="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-center">
@@ -1339,11 +1517,11 @@
           </div>
         </div>
 
-        <!-- Tombol Aksi: Detail Statistik & Pesan Pribadi -->
+        <!-- Tombol Aksi: Detail Profil Lengkap & Pesan Pribadi -->
         <div class="grid grid-cols-2 gap-2.5 pt-1">
           <button
             type="button"
-            onclick={() => selectFriend(mp, 'stats')}
+            onclick={() => openFriendFullProfile(mp)}
             class="duo-btn duo-green py-2.5 text-xs gap-1.5"
           >
             <span>📊</span>

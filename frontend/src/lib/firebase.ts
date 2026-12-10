@@ -221,6 +221,7 @@ export interface CloudUserRecord {
   avatarUrl?: string;
   provider?: 'google' | 'github';
   githubLogin?: string;
+  selectedLanguages?: string[];
   role?: 'admin' | 'user';
   active?: boolean;
   status: 'online' | 'offline';

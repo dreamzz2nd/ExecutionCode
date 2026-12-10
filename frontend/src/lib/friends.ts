@@ -44,6 +44,8 @@ export interface FriendProfile {
   displayName: string;
   email?: string;
   avatarUrl?: string;
+  githubLogin?: string;
+  selectedLanguages?: string[];
   status: FriendStatus;
   lastActiveAt: number;
   bio: string;
@@ -388,12 +390,18 @@ export function countLocalUnreadForUser(userId: string, friendIds: string[]): Re
 // ================= MAPPERS =================
 
 function mapCloudUserToFriend(u: CloudUserRecord): FriendProfile {
+  const fav = (u.stats?.favoriteLanguage || 'javascript') as LanguageId;
+  const langs = Array.isArray(u.selectedLanguages) && u.selectedLanguages.length > 0
+    ? u.selectedLanguages.map(String)
+    : [fav];
   return {
     id: u.id,
     username: u.username,
     displayName: u.displayName,
     email: u.email,
     avatarUrl: u.avatarUrl,
+    githubLogin: u.githubLogin ? String(u.githubLogin) : undefined,
+    selectedLanguages: langs,
     status: computeFriendStatus(u.lastActiveAt, u.status),
     lastActiveAt: u.lastActiveAt,
     bio: u.bio || 'Pembelajar di ExCode.',
@@ -410,7 +418,7 @@ function mapCloudUserToFriend(u: CloudUserRecord): FriendProfile {
       completedLessons: Number(u.stats?.completedLessons) || 0,
       correctQuizzes: Number(u.stats?.correctQuizzes) || 0,
       accuracyPercent: Number(u.stats?.accuracyPercent) || 85,
-      favoriteLanguage: (u.stats?.favoriteLanguage || 'javascript') as LanguageId,
+      favoriteLanguage: fav,
       rankTitle: u.stats?.rankTitle || 'Pembelajar Aktif'
     }
   };
@@ -419,12 +427,18 @@ function mapCloudUserToFriend(u: CloudUserRecord): FriendProfile {
 export function mapServerFriend(raw: any): FriendProfile {
   const rawTheme = raw.profile_theme;
   const lastActive = Number(raw.last_active_at) || Date.now();
+  const fav = (raw.stats?.favorite_language || 'javascript') as LanguageId;
+  const langs = Array.isArray(raw.selected_languages) && raw.selected_languages.length > 0
+    ? raw.selected_languages.map(String)
+    : [fav];
   return {
     id: String(raw.id || ''),
     username: String(raw.username || ''),
     displayName: String(raw.display_name || raw.username || 'Pengguna ExCode'),
     email: raw.email ? String(raw.email) : undefined,
     avatarUrl: raw.avatar_url ? String(raw.avatar_url) : undefined,
+    githubLogin: raw.github_login ? String(raw.github_login) : undefined,
+    selectedLanguages: langs,
     status: computeFriendStatus(lastActive, raw.status),
     lastActiveAt: lastActive,
     bio: String(raw.bio || 'Pembelajar di ExCode.'),
@@ -451,7 +465,7 @@ export function mapServerFriend(raw: any): FriendProfile {
       completedLessons: Number(raw.stats?.completed_lessons) || 0,
       correctQuizzes: Number(raw.stats?.correct_quizzes) || 0,
       accuracyPercent: Number(raw.stats?.accuracy_percent) || 85,
-      favoriteLanguage: (raw.stats?.favorite_language || 'javascript') as LanguageId,
+      favoriteLanguage: fav,
       rankTitle: String(raw.stats?.rank_title || 'Pembelajar Aktif')
     }
   };
@@ -467,6 +481,10 @@ function toCloudRecord(p: FriendProfile, compactAvatar = false): CloudUserRecord
     displayName: p.displayName,
     email: p.email || '',
     avatarUrl: compactAvatar ? compactAvatarForStorage(p.avatarUrl, 4096) : p.avatarUrl || '',
+    ...(p.githubLogin ? { githubLogin: p.githubLogin } : {}),
+    ...(p.selectedLanguages && p.selectedLanguages.length > 0
+      ? { selectedLanguages: p.selectedLanguages }
+      : {}),
     status: p.status,
     lastActiveAt: p.lastActiveAt,
     bio: p.bio,
@@ -484,6 +502,8 @@ function toRelayUserPayload(p: FriendProfile) {
     display_name: p.displayName,
     email: p.email || '',
     avatar_url: p.avatarUrl || '',
+    github_login: p.githubLogin || '',
+    selected_languages: p.selectedLanguages ?? [],
     status: p.status,
     last_active_at: p.lastActiveAt,
     bio: p.bio,
@@ -588,6 +608,8 @@ export async function registerAndHeartbeatUser(payload: {
   displayName: string;
   email?: string;
   avatarUrl?: string;
+  githubLogin?: string;
+  selectedLanguages?: string[];
   bio?: string;
   profileTheme: ProfileThemeConfig;
   stats: FriendStats;
@@ -601,6 +623,11 @@ export async function registerAndHeartbeatUser(payload: {
     displayName: payload.displayName.trim() || 'Pengguna ExCode',
     email: payload.email || '',
     avatarUrl: payload.avatarUrl || '',
+    githubLogin: payload.githubLogin || '',
+    selectedLanguages:
+      payload.selectedLanguages && payload.selectedLanguages.length > 0
+        ? payload.selectedLanguages
+        : [payload.stats.favoriteLanguage],
     status: 'online',
     lastActiveAt: now,
     bio: payload.bio?.trim() || 'Aktif belajar & bedah kode di ExCode.',
@@ -626,6 +653,8 @@ export async function registerAndHeartbeatUser(payload: {
         display_name: profile.displayName,
         email: profile.email,
         avatar_url: profile.avatarUrl,
+        github_login: profile.githubLogin || '',
+        selected_languages: profile.selectedLanguages ?? [],
         bio: profile.bio,
         profile_theme: {
           preset_id: theme.presetId,
@@ -954,11 +983,13 @@ export async function resolveFriendshipsSnapshot(
       const peerId = r.fromUserId === currentUserId ? r.toUserId : r.fromUserId;
       if (!peerId) continue;
       const canonicalId = makeFriendshipPairId(currentUserId, peerId);
-      cloudCanonicalMap.set(canonicalId, { ...r, id: canonicalId });
-      upsertCombined(r);
+      const tagged = { ...r, id: canonicalId, fromCloud: true } as CloudFriendshipRecord & { fromCloud?: boolean };
+      cloudCanonicalMap.set(canonicalId, tagged);
+      upsertCombined(tagged);
     }
   }
 
+  hydrateDirectoryCacheOnce();
   const profilesById = new Map<string, FriendProfile>();
   const sharedUsers = loadSharedUsers();
   const newlyFetchedUsers: FriendProfile[] = [];
@@ -966,10 +997,11 @@ export async function resolveFriendshipsSnapshot(
   for (const rec of combined.values()) {
     const peerId = rec.fromUserId === currentUserId ? rec.toUserId : rec.fromUserId;
     if (!peerId) continue;
-    if (sharedUsers[peerId] && !profilesById.has(peerId)) {
+    const cachedPeer = inMemoryDirectoryCache.get(peerId) ?? sharedUsers[peerId];
+    if (cachedPeer && !profilesById.has(peerId)) {
       profilesById.set(peerId, {
-        ...sharedUsers[peerId],
-        status: computeFriendStatus(sharedUsers[peerId].lastActiveAt, sharedUsers[peerId].status)
+        ...cachedPeer,
+        status: computeFriendStatus(cachedPeer.lastActiveAt, cachedPeer.status)
       });
     }
     const embedded = rec.fromUserId === currentUserId ? rec.toProfile : rec.fromProfile;
@@ -1037,14 +1069,17 @@ export async function resolveFriendshipsSnapshot(
     }
   }
 
-  // Jika Cloud Firestore sinkron dan menghapus pertemanan secara nyata (mis. teman menghapus pertemanan),
-  // bersihkan dari combined hanya bila bukan baru di-accept < 30 detik dan tidak ada di backend.
+  // Hanya hapus record jika benar-benar pernah tersimpan di Cloud dan tidak ada lagi di Cloud (mis. teman menghapus),
+  // JANGAN pernah menghapus pertemanan accepted yang bersumber dari backend/lokal akibat cold-start atau cache sementara.
   if (isFirebaseAuth && cloudOk && effectiveCloud !== null) {
     const now = Date.now();
     for (const [cid, rec] of Array.from(combined.entries())) {
       if (cloudCanonicalMap.has(cid)) continue;
       if (backendAcceptedIds.has(cid)) continue;
       if (getRecentPairOverride(cid) === 'accepted') continue;
+      if (rec.status === 'accepted' && !(rec as CloudFriendshipRecord & { fromCloud?: boolean }).fromCloud) {
+        continue;
+      }
       if (now - (rec.updatedAt || rec.createdAt || 0) < RECENT_PAIR_OVERRIDE_TTL_MS) continue;
       combined.delete(cid);
     }
@@ -1101,9 +1136,9 @@ export async function resolveFriendshipsSnapshot(
         badges: ['Pembelajar ExCode'],
         profileTheme: { ...DEFAULT_PROFILE_THEME },
         stats: {
-          xp: 120,
-          streak: 1,
-          energy: 5,
+          xp: 0,
+          streak: 0,
+          energy: 25,
           hearts: 5,
           completedLessons: 0,
           correctQuizzes: 0,

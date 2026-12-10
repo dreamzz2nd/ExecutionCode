@@ -31,17 +31,19 @@ type ProfileTheme struct {
 }
 
 type FriendProfile struct {
-	ID           string        `json:"id"`
-	Username     string        `json:"username"`
-	DisplayName  string        `json:"display_name"`
-	Email        string        `json:"email,omitempty"`
-	AvatarURL    string        `json:"avatar_url,omitempty"`
-	Status       string        `json:"status"`
-	LastActiveAt int64         `json:"last_active_at"`
-	Bio          string        `json:"bio"`
-	Badges       []string      `json:"badges"`
-	ProfileTheme *ProfileTheme `json:"profile_theme,omitempty"`
-	Stats        FriendStats   `json:"stats"`
+	ID                string        `json:"id"`
+	Username          string        `json:"username"`
+	DisplayName       string        `json:"display_name"`
+	Email             string        `json:"email,omitempty"`
+	AvatarURL         string        `json:"avatar_url,omitempty"`
+	GithubLogin       string        `json:"github_login,omitempty"`
+	SelectedLanguages []string      `json:"selected_languages,omitempty"`
+	Status            string        `json:"status"`
+	LastActiveAt      int64         `json:"last_active_at"`
+	Bio               string        `json:"bio"`
+	Badges            []string      `json:"badges"`
+	ProfileTheme      *ProfileTheme `json:"profile_theme,omitempty"`
+	Stats             FriendStats   `json:"stats"`
 }
 
 type FriendshipRecord struct {
@@ -63,15 +65,17 @@ type PrivateMessage struct {
 }
 
 type HeartbeatRequest struct {
-	UserID       string        `json:"user_id"`
-	Username     string        `json:"username"`
-	DisplayName  string        `json:"display_name"`
-	Email        string        `json:"email,omitempty"`
-	AvatarURL    string        `json:"avatar_url,omitempty"`
-	Bio          string        `json:"bio,omitempty"`
-	Offline      bool          `json:"offline,omitempty"`
-	ProfileTheme *ProfileTheme `json:"profile_theme,omitempty"`
-	Stats        FriendStats   `json:"stats"`
+	UserID            string        `json:"user_id"`
+	Username          string        `json:"username"`
+	DisplayName       string        `json:"display_name"`
+	Email             string        `json:"email,omitempty"`
+	AvatarURL         string        `json:"avatar_url,omitempty"`
+	GithubLogin       string        `json:"github_login,omitempty"`
+	SelectedLanguages []string      `json:"selected_languages,omitempty"`
+	Bio               string        `json:"bio,omitempty"`
+	Offline           bool          `json:"offline,omitempty"`
+	ProfileTheme      *ProfileTheme `json:"profile_theme,omitempty"`
+	Stats             FriendStats   `json:"stats"`
 }
 
 type AddFriendRequest struct {
@@ -478,17 +482,19 @@ func handleFriendsHeartbeat(w http.ResponseWriter, r *http.Request) {
 	nowMs := time.Now().UnixMilli()
 	friendsStore.Lock()
 	friendsStore.directory[userID] = FriendProfile{
-		ID:           userID,
-		Username:     username,
-		DisplayName:  displayName,
-		Email:        strings.TrimSpace(req.Email),
-		AvatarURL:    strings.TrimSpace(req.AvatarURL),
-		Status:       status,
-		LastActiveAt: nowMs,
-		Bio:          bio,
-		Badges:       []string{"Pembelajar ExCode"},
-		ProfileTheme: req.ProfileTheme,
-		Stats:        req.Stats,
+		ID:                userID,
+		Username:          username,
+		DisplayName:       displayName,
+		Email:             strings.TrimSpace(req.Email),
+		AvatarURL:         strings.TrimSpace(req.AvatarURL),
+		GithubLogin:       strings.TrimSpace(req.GithubLogin),
+		SelectedLanguages: req.SelectedLanguages,
+		Status:            status,
+		LastActiveAt:      nowMs,
+		Bio:               bio,
+		Badges:            []string{"Pembelajar ExCode"},
+		ProfileTheme:      req.ProfileTheme,
+		Stats:             req.Stats,
 	}
 	friendsStore.Unlock()
 

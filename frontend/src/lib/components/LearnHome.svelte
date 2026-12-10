@@ -75,11 +75,13 @@
     type ActivePathLesson,
     type LearningProgressState
   } from '../curriculum';
+  import { computeUserAchievements } from '../achievements';
   import {
     getExperienceLabel,
     getExplanationStyleLabel,
     getGoalLabel,
     getLanguageLabel,
+    resizeAvatarToDataUrl,
     resolvePreferredLanguageId,
     type UserOnboardingProfile
   } from '../onboarding';
@@ -114,6 +116,7 @@
     activeProjectId: string | null;
     onChangeTrackLang: (langId: LanguageId) => void;
     onChangeProfileTheme?: (theme: ProfileThemeConfig) => void;
+    onUpdateProfileAvatar?: (mode: 'upload' | 'default', avatarUrl: string) => void;
     onAnswerOutcome: (correct: boolean, isWarmupUnit1: boolean) => void;
     onRestoreHearts: () => void;
     onRefillEnergyWithDiamond?: () => boolean;
@@ -173,6 +176,7 @@
     activeProjectId,
     onChangeTrackLang,
     onChangeProfileTheme,
+    onUpdateProfileAvatar,
     onAnswerOutcome,
     onRestoreHearts,
     onRefillEnergyWithDiamond,
@@ -221,6 +225,41 @@
   let leaderboardCloudAvailable = $state<boolean | null>(null);
   const seenPopupPairIds = new Set<string>();
   let friendshipResolveSeq = 0;
+
+  let profileAvatarInputEl: HTMLInputElement | undefined = $state();
+  let profileAvatarUploading = $state(false);
+  let profileAvatarError = $state('');
+
+  async function handleOwnProfileAvatarUpload(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+
+    profileAvatarError = '';
+    if (!file.type.startsWith('image/')) {
+      profileAvatarError = 'File harus berupa gambar (PNG, JPG, WEBP, atau GIF).';
+      sound.playError();
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      profileAvatarError = 'Ukuran foto maksimal 5MB.';
+      sound.playError();
+      return;
+    }
+
+    profileAvatarUploading = true;
+    try {
+      const dataUrl = await resizeAvatarToDataUrl(file);
+      onUpdateProfileAvatar?.('upload', dataUrl);
+      sound.playStep();
+    } catch (err: any) {
+      profileAvatarError = err?.message || 'Gagal memproses foto profil.';
+      sound.playError();
+    } finally {
+      profileAvatarUploading = false;
+    }
+  }
 
   function triggerDebugNextDay() {
     if (!onDebugAdvanceDay) return;
@@ -278,19 +317,27 @@
       deriveDefaultUsername(displayName, appUser?.email || '', githubUser?.login || '', accountScope);
     const isFb = Boolean(appUser?.uid);
 
+    const selectedLangs = (
+      onboardingProfile?.usedLanguages && onboardingProfile.usedLanguages.length > 0
+        ? onboardingProfile.usedLanguages
+        : [activeTrackLang]
+    ).filter((l) => l && l !== 'none');
+
     return registerAndHeartbeatUser({
       userId: accountScope,
       username,
       displayName,
       email: appUser?.email || '',
       avatarUrl: primaryAccount?.avatar || '',
+      githubLogin: githubUser?.login || '',
+      selectedLanguages: selectedLangs.length > 0 ? selectedLangs : [activeTrackLang],
       bio: meta.bio,
       profileTheme,
       stats: {
         xp,
         weeklyXp,
         weeklyXpWeekKey: weeklyXpWeekKey || getWeekKey(),
-        streak,
+        streak: streak >= 3 ? streak : 0,
         energy,
         hearts,
         completedLessons,
@@ -406,6 +453,8 @@
       return;
     }
     profileTheme;
+    onboardingProfile;
+    githubUser;
     xp;
     weeklyXp;
     weeklyXpWeekKey;
@@ -879,10 +928,12 @@
       <span class="font-black text-xl text-[#58cc02]">excode</span>
     </div>
     <div class="flex items-center gap-3 text-sm font-black">
-      <span class="inline-flex items-center gap-1 text-orange-500" title="Streak">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2.2c.3 2.5-.8 4.4-2.1 5.9C9.8 9.9 9 11.4 9 13.5a3 3 0 0 0 6 0c0-1.1-.4-2.2-1.1-3.1 2.7 1.1 4.6 3.7 4.6 6.8a6.5 6.5 0 1 1-13 0c0-4.2 3.1-7.8 5.2-10.3 1.1-1.3 2.1-2.8 2.8-4.7z"/></svg>
-        {streak}
-      </span>
+      {#if streak >= 3}
+        <span class="inline-flex items-center gap-1 text-orange-500 animate-pop" title="Streak Belajar Konsisten ({streak} Hari)">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2.2c.3 2.5-.8 4.4-2.1 5.9C9.8 9.9 9 11.4 9 13.5a3 3 0 0 0 6 0c0-1.1-.4-2.2-1.1-3.1 2.7 1.1 4.6 3.7 4.6 6.8a6.5 6.5 0 1 1-13 0c0-4.2 3.1-7.8 5.2-10.3 1.1-1.3 2.1-2.8 2.8-4.7z"/></svg>
+          {streak}
+        </span>
+      {/if}
       <span class="inline-flex items-center gap-1 text-amber-500" title="Batre Energi">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M16 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2zm4 3v4h1a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-1zm-9.5-1.5L7.5 13H10l-.5 3.5 3-4.5H10l.5-3.5z"/></svg>
         {energy}
@@ -1540,7 +1591,7 @@
           currentUserAvatar={primaryAccount?.avatar || ''}
           myProfileTheme={profileTheme}
           myXp={xp}
-          myStreak={streak}
+          myStreak={streak >= 3 ? streak : 0}
           myEnergy={energy}
           myHearts={hearts}
           myCompletedLessons={completedLessons}
@@ -1578,6 +1629,13 @@
           </div>
 
           <div class="px-6 pb-6 space-y-5">
+          <input
+            bind:this={profileAvatarInputEl}
+            type="file"
+            accept="image/*"
+            class="hidden"
+            onchange={handleOwnProfileAvatarUpload}
+          />
           <div class="flex flex-wrap items-end justify-between gap-4">
             <div class="flex flex-wrap items-end gap-4">
               <div class="-mt-10 relative z-10 shrink-0">
@@ -1588,8 +1646,8 @@
                   borderClass="border-4 border-white shadow-sm"
                 />
               </div>
-              <div class="pt-2">
-                <div class="flex items-center gap-2">
+              <div class="pt-2 space-y-1.5">
+                <div class="flex items-center gap-2 flex-wrap">
                   <h2 class="text-xl font-black text-gray-800">
                     {primaryAccount ? primaryAccount.name : 'Pembelajar ExCode'}
                   </h2>
@@ -1603,6 +1661,34 @@
                   <p class="text-xs font-bold text-gray-500">
                     {primaryAccount.subLabel}
                   </p>
+                {/if}
+                {#if isLoggedIn && onUpdateProfileAvatar}
+                  <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={profileAvatarUploading}
+                      onclick={() => profileAvatarInputEl?.click()}
+                      class="px-3 py-1 rounded-xl border-2 border-[#1cb0f6] bg-sky-50 hover:bg-sky-100 text-[#1899d6] text-[11px] font-black cursor-pointer transition-colors disabled:opacity-60"
+                    >
+                      {profileAvatarUploading ? 'Memproses...' : '📷 Ubah Foto Profil'}
+                    </button>
+                    {#if onboardingProfile?.avatarMode === 'upload' && onboardingProfile?.avatarUrl}
+                      <button
+                        type="button"
+                        onclick={() => {
+                          profileAvatarError = '';
+                          onUpdateProfileAvatar('default', '');
+                          sound.playStep();
+                        }}
+                        class="px-2.5 py-1 rounded-xl border-2 border-gray-200 bg-white hover:bg-gray-100 text-gray-600 text-[11px] font-extrabold cursor-pointer transition-colors"
+                      >
+                        Pakai Default
+                      </button>
+                    {/if}
+                  </div>
+                  {#if profileAvatarError}
+                    <p class="text-[11px] font-bold text-rose-500">{profileAvatarError}</p>
+                  {/if}
                 {/if}
               </div>
             </div>
@@ -1671,34 +1757,88 @@
           </div>
 
           {#if isLoggedIn}
+          {@const myDisplayedStreak = streak >= 3 ? streak : 0}
+          {@const mySelectedLangs = (onboardingProfile?.usedLanguages && onboardingProfile.usedLanguages.length > 0 ? onboardingProfile.usedLanguages : [activeTrackLang]).filter((l) => l && l !== 'none')}
+          {@const myAchievements = computeUserAchievements({
+            xp,
+            streak,
+            completedLessons,
+            correctQuizzes,
+            hasGithub: Boolean(githubUser?.login)
+          })}
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center">
+            <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center bg-white">
               <p class="text-xl font-black text-orange-500 flex items-center justify-center gap-1.5">
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2.2c.3 2.5-.8 4.4-2.1 5.9C9.8 9.9 9 11.4 9 13.5a3 3 0 0 0 6 0c0-1.1-.4-2.2-1.1-3.1 2.7 1.1 4.6 3.7 4.6 6.8a6.5 6.5 0 1 1-13 0c0-4.2 3.1-7.8 5.2-10.3 1.1-1.3 2.1-2.8 2.8-4.7z"/></svg>
-                {streak}
+                {myDisplayedStreak} Hari
               </p>
-              <p class="text-xs font-bold text-gray-400 mt-0.5">Streak</p>
+              <p class="text-xs font-bold text-gray-400 mt-0.5">Streak Pengguna</p>
+              {#if streak > 0 && streak < 3}
+                <p class="text-[10px] font-extrabold text-amber-600 mt-0.5">Konsisten {streak}/3 hari</p>
+              {/if}
             </div>
-            <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center">
+            <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center bg-white">
+              <p class="text-xl font-black text-[#58a700]">{completedLessons}</p>
+              <p class="text-xs font-bold text-gray-400 mt-0.5">Total Pelajaran</p>
+            </div>
+            <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center bg-white">
+              <p class="text-xl font-black text-sky-500 flex items-center justify-center gap-1.5">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12l4 6-10 12L2 9l4-6z"/></svg>
+                {xp}
+              </p>
+              <p class="text-xs font-bold text-gray-400 mt-0.5">Diamond / EXP</p>
+            </div>
+            <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center bg-white">
               <p class="text-xl font-black text-amber-500 flex items-center justify-center gap-1.5">
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M16 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2zm4 3v4h1a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-1zm-9.5-1.5L7.5 13H10l-.5 3.5 3-4.5H10l.5-3.5z"/></svg>
                 {energy}
               </p>
               <p class="text-xs font-bold text-gray-400 mt-0.5">Batre Energi</p>
             </div>
-            <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center">
-              <p class="text-xl font-black text-sky-500 flex items-center justify-center gap-1.5">
-                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12l4 6-10 12L2 9l4-6z"/></svg>
-                {xp}
-              </p>
-              <p class="text-xs font-bold text-gray-400 mt-0.5">Total EXP</p>
+          </div>
+
+          <!-- Bahasa Pemrograman yang Dipilih -->
+          <div class="p-4 rounded-2xl border-2 border-gray-200 bg-white space-y-2.5">
+            <h3 class="text-sm font-black text-gray-800">Bahasa Pemrograman yang Dipilih</h3>
+            <div class="flex flex-wrap gap-2">
+              {#each (mySelectedLangs.length > 0 ? mySelectedLangs : [activeTrackLang]) as langId}
+                {@const info = getLanguageById(langId as LanguageId)}
+                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 border border-sky-200 text-xs font-black text-[#1899d6]">
+                  <TechIcon name={info.defaultFileName} sizeClass="w-4 h-4" />
+                  <span>{getLanguageLabel(langId)}</span>
+                  {#if langId === (onboardingProfile?.favoriteLanguage ?? activeTrackLang)}
+                    <span class="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[9px] font-black uppercase">Favorit</span>
+                  {/if}
+                </span>
+              {/each}
             </div>
-            <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center">
-              <p class="text-xl font-black text-red-500 flex items-center justify-center gap-1.5">
-                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
-                {hearts}
-              </p>
-              <p class="text-xs font-bold text-gray-400 mt-0.5">Nyawa</p>
+          </div>
+
+          <!-- Achievement -->
+          <div class="p-4 rounded-2xl border-2 border-gray-200 bg-white space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-sm font-black text-gray-800">Achievement</h3>
+              <span class="text-xs font-black text-[#58a700]">
+                {myAchievements.filter((a) => a.unlocked).length} / {myAchievements.length} Terbuka
+              </span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {#each myAchievements as ach}
+                <div class="p-3 rounded-2xl border-2 flex items-center gap-3 {ach.unlocked ? 'border-[#58cc02] bg-[#f7ffe5]' : 'border-gray-200 bg-gray-50 opacity-75'}">
+                  <div class="w-10 h-10 rounded-xl flex items-center justify-center text-lg shrink-0 {ach.unlocked ? 'bg-[#58cc02]/15' : 'bg-gray-200 grayscale'}">
+                    {ach.icon}
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center justify-between gap-1">
+                      <p class="text-xs font-black text-gray-800 truncate">{ach.title}</p>
+                      <span class="text-[10px] font-black shrink-0 {ach.unlocked ? 'text-[#58a700]' : 'text-gray-400'}">
+                        {ach.unlocked ? '✓' : ach.progressLabel}
+                      </span>
+                    </div>
+                    <p class="text-[11px] font-bold text-gray-500 leading-snug">{ach.description}</p>
+                  </div>
+                </div>
+              {/each}
             </div>
           </div>
 
@@ -1877,15 +2017,17 @@
   </main>
 
   <!-- ================= RIGHT SIDEBAR (STATS, GITHUB CARD, DAILY QUESTS) ================= -->
-  {#if activeTab !== 'workspace' && activeTab !== 'admin' && activeTab !== 'friends'}
+  {#if activeTab !== 'workspace' && activeTab !== 'admin' && activeTab !== 'friends' && !(activeTab === 'learn' && activePathLesson)}
   <aside class="hidden lg:flex lg:w-96 shrink-0 flex-col gap-5 py-6 pr-6">
     <!-- Top Gamification Stats Row + Tombol Debug Ganti Hari -->
     <div class="space-y-2">
       <div class="flex items-center justify-end gap-4 px-2 py-1">
-        <div class="flex items-center gap-1.5 font-black text-sm text-orange-500" title="Streak">
-          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2.2c.3 2.5-.8 4.4-2.1 5.9C9.8 9.9 9 11.4 9 13.5a3 3 0 0 0 6 0c0-1.1-.4-2.2-1.1-3.1 2.7 1.1 4.6 3.7 4.6 6.8a6.5 6.5 0 1 1-13 0c0-4.2 3.1-7.8 5.2-10.3 1.1-1.3 2.1-2.8 2.8-4.7z"/></svg>
-          <span>{streak}</span>
-        </div>
+        {#if streak >= 3}
+          <div class="flex items-center gap-1.5 font-black text-sm text-orange-500 animate-pop" title="Streak Belajar Konsisten ({streak} Hari)">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2.2c.3 2.5-.8 4.4-2.1 5.9C9.8 9.9 9 11.4 9 13.5a3 3 0 0 0 6 0c0-1.1-.4-2.2-1.1-3.1 2.7 1.1 4.6 3.7 4.6 6.8a6.5 6.5 0 1 1-13 0c0-4.2 3.1-7.8 5.2-10.3 1.1-1.3 2.1-2.8 2.8-4.7z"/></svg>
+            <span>{streak}</span>
+          </div>
+        {/if}
         <div class="flex items-center gap-1.5 font-black text-sm text-amber-500" title="Batre Energi">
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M16 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2zm4 3v4h1a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-1zm-9.5-1.5L7.5 13H10l-.5 3.5 3-4.5H10l.5-3.5z"/></svg>
           <span>{energy}</span>

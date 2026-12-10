@@ -214,11 +214,12 @@
     return createEmptyLearningProgress();
   }
 
-  const STATS_DEFAULTS_VERSION = 2;
+  const STATS_DEFAULTS_VERSION = 3;
 
   interface StoredGamificationStats {
     statsVersion?: number;
     lastRefillDate?: string;
+    lastStudyDate?: string;
     xp: number;
     weeklyXp?: number;
     weeklyXpWeekKey?: string;
@@ -229,37 +230,66 @@
     correctQuizzes: number;
   }
 
+  function getPreviousLocalDateKey(dateKey: string): string {
+    const parts = dateKey.split('-').map((n) => Number(n));
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return '';
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    d.setDate(d.getDate() - 1);
+    return getLocalDateKey(d);
+  }
+
   function loadStoredStatsForScope(scope: string): StoredGamificationStats {
     const todayKey = getLocalDateKey();
+    const yesterdayKey = getPreviousLocalDateKey(todayKey);
     const currentWeekKey = getWeekKey();
     try {
       const raw = localStorage.getItem(`${STATS_STORAGE_PREFIX}${scope}`);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<StoredGamificationStats>;
-        const migrated = parsed.statsVersion === STATS_DEFAULTS_VERSION;
+        const isV3 = parsed.statsVersion === STATS_DEFAULTS_VERSION;
+        const migratedV2OrNewer =
+          parsed.statsVersion === 2 || parsed.statsVersion === STATS_DEFAULTS_VERSION;
         const storedDate = typeof parsed.lastRefillDate === 'string' ? parsed.lastRefillDate : '';
-        const needsDailyRefill = migrated && storedDate !== '' && storedDate !== todayKey;
-        const baseHearts = migrated && typeof parsed.hearts === 'number' ? parsed.hearts : 5;
-        const baseEnergy = migrated && typeof parsed.energy === 'number' ? parsed.energy : 25;
-        const parsedXp = typeof parsed.xp === 'number' ? parsed.xp : 120;
+        const needsDailyRefill = migratedV2OrNewer && storedDate !== '' && storedDate !== todayKey;
+        const baseHearts = migratedV2OrNewer && typeof parsed.hearts === 'number' ? parsed.hearts : 5;
+        const baseEnergy = migratedV2OrNewer && typeof parsed.energy === 'number' ? parsed.energy : 25;
+        const completedCount = typeof parsed.completedLessons === 'number' ? parsed.completedLessons : 0;
+        const correctCount = typeof parsed.correctQuizzes === 'number' ? parsed.correctQuizzes : 0;
+
+        let parsedXp = typeof parsed.xp === 'number' ? parsed.xp : 0;
+        if (!isV3 && parsedXp === 120 && completedCount === 0 && correctCount === 0) {
+          parsedXp = 0;
+        }
+
+        let resolvedStreak = 0;
+        let resolvedStudyDate = '';
+        if (isV3) {
+          const storedStudy = typeof parsed.lastStudyDate === 'string' ? parsed.lastStudyDate : '';
+          if (storedStudy && (storedStudy === todayKey || storedStudy === yesterdayKey)) {
+            resolvedStreak = Math.max(0, Number(parsed.streak) || 0);
+            resolvedStudyDate = storedStudy;
+          }
+        }
+
         const storedWeekKey = typeof parsed.weeklyXpWeekKey === 'string' ? parsed.weeklyXpWeekKey : '';
         let resolvedWeeklyXp = 0;
         if (storedWeekKey === currentWeekKey && typeof parsed.weeklyXp === 'number') {
           resolvedWeeklyXp = Math.max(0, parsed.weeklyXp);
-        } else if (!storedWeekKey && parsedXp > 120) {
+        } else if (!storedWeekKey && parsedXp > 0 && (completedCount > 0 || correctCount > 0)) {
           resolvedWeeklyXp = parsedXp;
         }
         return {
           statsVersion: STATS_DEFAULTS_VERSION,
           lastRefillDate: todayKey,
+          lastStudyDate: resolvedStudyDate,
           xp: parsedXp,
           weeklyXp: resolvedWeeklyXp,
           weeklyXpWeekKey: currentWeekKey,
           hearts: needsDailyRefill ? Math.max(baseHearts, 5) : baseHearts,
-          streak: typeof parsed.streak === 'number' ? parsed.streak : 5,
+          streak: resolvedStreak,
           energy: needsDailyRefill ? Math.max(baseEnergy, 25) : baseEnergy,
-          completedLessons: typeof parsed.completedLessons === 'number' ? parsed.completedLessons : 0,
-          correctQuizzes: typeof parsed.correctQuizzes === 'number' ? parsed.correctQuizzes : 0
+          completedLessons: completedCount,
+          correctQuizzes: correctCount
         };
       }
     } catch {
@@ -268,11 +298,12 @@
     return {
       statsVersion: STATS_DEFAULTS_VERSION,
       lastRefillDate: todayKey,
-      xp: 120,
+      lastStudyDate: '',
+      xp: 0,
       weeklyXp: 0,
       weeklyXpWeekKey: currentWeekKey,
       hearts: 5,
-      streak: 5,
+      streak: 0,
       energy: 25,
       completedLessons: 0,
       correctQuizzes: 0
@@ -389,6 +420,7 @@
   let weeklyXpWeekKey = $state(initialStats.weeklyXpWeekKey || getWeekKey());
   let hearts = $state(initialStats.hearts);
   let streak = $state(initialStats.streak);
+  let lastStudyDate = $state(initialStats.lastStudyDate || '');
   let energy = $state(initialStats.energy);
   let lastRefillDate = $state(initialStats.lastRefillDate || getLocalDateKey());
   let debugDayOffset = $state(0);
@@ -943,8 +975,30 @@
     weeklyXp += amount;
   }
 
+  function reconcileStreakForDate(todayKey: string) {
+    if (!lastStudyDate) return;
+    const yesterdayKey = getPreviousLocalDateKey(todayKey);
+    if (lastStudyDate !== todayKey && lastStudyDate !== yesterdayKey) {
+      streak = 0;
+      lastStudyDate = '';
+    }
+  }
+
+  function recordDailyLearningStreak() {
+    const todayKey = getEffectiveDateKey();
+    const yesterdayKey = getPreviousLocalDateKey(todayKey);
+    if (lastStudyDate === todayKey) return;
+    if (lastStudyDate === yesterdayKey) {
+      streak += 1;
+    } else {
+      streak = 1;
+    }
+    lastStudyDate = todayKey;
+  }
+
   function applyDailyResetForDate(targetDateKey: string): boolean {
     applyWeeklyResetForWeek(getEffectiveWeekKey());
+    reconcileStreakForDate(targetDateKey);
     if (lastRefillDate === targetDateKey) return false;
     lastRefillDate = targetDateKey;
     energy = Math.max(energy, 25);
@@ -987,6 +1041,7 @@
     xp += result.xpEarned;
     addWeeklyXp(result.xpEarned);
     completedLessons += 1;
+    recordDailyLearningStreak();
     const norm = normalizeDailyActivityStats(dailyStats, getEffectiveDateKey());
     dailyStats = {
       ...norm,
@@ -1437,6 +1492,36 @@
     activeView = 'onboarding';
   }
 
+  function handleUpdateProfileAvatar(mode: 'upload' | 'default', avatarUrl: string) {
+    const fallbackNickname =
+      onboardingProfile?.nickname ||
+      appUser?.displayName ||
+      (githubUser?.login ? `@${githubUser.login}` : 'Pembelajar ExCode');
+    const nextProfile: UserOnboardingProfile = onboardingProfile
+      ? {
+          ...onboardingProfile,
+          avatarMode: mode,
+          avatarUrl: mode === 'upload' ? avatarUrl : ''
+        }
+      : {
+          experienceLevel: 'dasar',
+          usedLanguages: [activeTrackLang],
+          favoriteLanguage: activeTrackLang,
+          mainGoal: 'paham_alur',
+          explanationStyle: 'santai_analogi',
+          nickname: fallbackNickname,
+          avatarMode: mode,
+          avatarUrl: mode === 'upload' ? avatarUrl : '',
+          completedAt: Date.now()
+        };
+    onboardingProfile = nextProfile;
+    try {
+      localStorage.setItem(`${ONBOARDING_STORAGE_PREFIX}${currentAccountScope}`, JSON.stringify(nextProfile));
+    } catch {
+      // abaikan
+    }
+  }
+
   function handleCompleteOnboarding(profile: UserOnboardingProfile) {
     onboardingProfile = profile;
     try {
@@ -1659,6 +1744,7 @@
     weeklyXpWeekKey = nextStats.weeklyXpWeekKey || getEffectiveWeekKey();
     hearts = nextStats.hearts;
     streak = nextStats.streak;
+    lastStudyDate = nextStats.lastStudyDate || '';
     energy = nextStats.energy;
     lastRefillDate = nextStats.lastRefillDate || getEffectiveDateKey();
     completedLessons = nextStats.completedLessons;
@@ -1717,8 +1803,16 @@
       if (cloud.gamification) {
         const g = cloud.gamification;
         const effectiveToday = getEffectiveDateKey();
+        const effectiveYesterday = getPreviousLocalDateKey(effectiveToday);
         const effectiveWeekKey = getEffectiveWeekKey();
-        if (typeof g.xp === 'number') xp = Math.max(xp, g.xp);
+        const cloudCompleted = typeof g.completedLessons === 'number' ? g.completedLessons : 0;
+        const cloudCorrect = typeof g.correctQuizzes === 'number' ? g.correctQuizzes : 0;
+        const isCloudV3 = g.statsVersion === STATS_DEFAULTS_VERSION;
+        const cloudEarnedXp =
+          isCloudV3 || cloudCompleted > 0 || cloudCorrect > 0 || (typeof g.xp === 'number' && g.xp > 120)
+            ? (typeof g.xp === 'number' ? g.xp : 0)
+            : 0;
+        if (cloudEarnedXp > 0) xp = Math.max(xp, cloudEarnedXp);
         const cloudWeekKey = typeof g.weeklyXpWeekKey === 'string' ? g.weeklyXpWeekKey : '';
         if (cloudWeekKey === effectiveWeekKey && typeof g.weeklyXp === 'number') {
           if (weeklyXpWeekKey === effectiveWeekKey) {
@@ -1731,7 +1825,7 @@
           weeklyXp = 0;
           weeklyXpWeekKey = effectiveWeekKey;
         }
-        if (g.statsVersion === STATS_DEFAULTS_VERSION) {
+        if (g.statsVersion === 2 || isCloudV3) {
           const cloudDate = typeof g.lastRefillDate === 'string' ? g.lastRefillDate : '';
           if (cloudDate && cloudDate !== effectiveToday) {
             hearts = Math.max(typeof g.hearts === 'number' ? g.hearts : 5, 5);
@@ -1746,7 +1840,18 @@
           energy = 25;
           lastRefillDate = effectiveToday;
         }
-        if (typeof g.streak === 'number') streak = Math.max(streak, g.streak);
+        if (isCloudV3) {
+          const cloudStudyDate = typeof g.lastStudyDate === 'string' ? g.lastStudyDate : '';
+          if (cloudStudyDate && (cloudStudyDate === effectiveToday || cloudStudyDate === effectiveYesterday)) {
+            if (typeof g.streak === 'number' && g.streak >= streak) {
+              streak = g.streak;
+              lastStudyDate = cloudStudyDate;
+            }
+          }
+        } else {
+          streak = 0;
+          lastStudyDate = '';
+        }
         if (typeof g.completedLessons === 'number') completedLessons = Math.max(completedLessons, g.completedLessons);
         if (typeof g.correctQuizzes === 'number') correctQuizzes = Math.max(correctQuizzes, g.correctQuizzes);
         if (g.profileTheme && typeof g.profileTheme === 'object') {
@@ -1849,6 +1954,7 @@
       const snapshotGamification = {
         statsVersion: STATS_DEFAULTS_VERSION,
         lastRefillDate,
+        lastStudyDate,
         xp,
         weeklyXp,
         weeklyXpWeekKey,
@@ -1878,6 +1984,7 @@
     const statsSnapshot: StoredGamificationStats = {
       statsVersion: STATS_DEFAULTS_VERSION,
       lastRefillDate,
+      lastStudyDate,
       xp,
       weeklyXp,
       weeklyXpWeekKey,
@@ -2018,6 +2125,7 @@
     {activeProjectId}
     onChangeTrackLang={(langId) => (activeTrackLang = langId)}
     onChangeProfileTheme={(nextTheme) => (profileTheme = normalizeProfileTheme(nextTheme))}
+    onUpdateProfileAvatar={handleUpdateProfileAvatar}
     onAnswerOutcome={handlePathAnswerOutcome}
     onRestoreHearts={() => (hearts = 5)}
     onRefillEnergyWithDiamond={handleRefillEnergyWithDiamond}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import momoImg from '../../assets/momo.png';
   import iconBook from '../../assets/icons/icon-1-book.png';
   import iconMedal from '../../assets/icons/icon-2-medal.png';
@@ -17,11 +18,12 @@
   import UserAvatar from './UserAvatar.svelte';
   import TechIcon from './TechIcon.svelte';
   import type { GithubUser, ImportedRepoFile } from '../github';
-  import type { AppAuthUser } from '../firebase';
+  import type { AppAuthUser, CloudFriendshipRecord } from '../firebase';
   import type { ExCodeProject } from '../types';
   import type { ValidatedLocalFile } from '../fileValidation';
   import { getLanguageById, type LanguageId } from '../languages';
   import type { UserRole } from '../admin';
+  import { sound } from '../audio';
   import {
     buildDailyQuests,
     DAILY_BONUS_CHEST_REQUIRED_CLAIMS,
@@ -32,10 +34,16 @@
     type DailyQuestReward
   } from '../quests';
   import {
+    countLocalUnreadForUser,
     deriveDefaultUsername,
     loadUserProfileMeta,
     purgeLegacyDummyFriends,
-    registerAndHeartbeatUser
+    registerAndHeartbeatUser,
+    resolveFriendshipsSnapshot,
+    respondRealFriendRequest,
+    subscribeFriendshipsRealtime,
+    type FriendProfile,
+    type FriendRequestItem
   } from '../friends';
   import {
     buildDiscordThemeStyles,
@@ -175,6 +183,15 @@
   let activePathLesson = $state<ActivePathLesson | null>(null);
   let unreadFriendMessages = $state(0);
 
+  let friendsList = $state<FriendProfile[]>([]);
+  let incomingFriendRequests = $state<FriendRequestItem[]>([]);
+  let outgoingFriendRequests = $state<FriendRequestItem[]>([]);
+  let cloudFriendshipRecords = $state<CloudFriendshipRecord[] | null>(null);
+  let cloudRuleWarning = $state(false);
+  let openFriendRequestsSignal = $state(0);
+  let popupFriendRequest = $state<FriendRequestItem | null>(null);
+  const seenPopupPairIds = new Set<string>();
+
   const normalizedDailyStats = $derived(normalizeDailyActivityStats(dailyStats));
   const dailyQuestsList = $derived(buildDailyQuests(normalizedDailyStats));
   const claimableQuestsCount = $derived.by(() => {
@@ -187,18 +204,48 @@
     return readyQuests + readyChest;
   });
 
-  $effect(() => {
-    purgeLegacyDummyFriends(accountScope);
+  function updateIncomingPopupAndBadge(
+    friends: FriendProfile[],
+    incoming: FriendRequestItem[],
+    scope: string
+  ) {
+    const unreadMap = countLocalUnreadForUser(
+      scope,
+      friends.map((f) => f.id)
+    );
+    const msgUnread = Object.values(unreadMap).reduce((acc, n) => acc + n, 0);
+    unreadFriendMessages = msgUnread + incoming.length;
+
+    if (popupFriendRequest && !incoming.some((r) => r.pairId === popupFriendRequest!.pairId)) {
+      popupFriendRequest = null;
+    }
+
+    const unseen = incoming.find((r) => !seenPopupPairIds.has(r.pairId));
+    if (unseen) {
+      seenPopupPairIds.add(unseen.pairId);
+      popupFriendRequest = unseen;
+      sound.playSuccess();
+    }
+  }
+
+  async function refreshFriendshipsAndPresence(forceCloud = false) {
     if (!isLoggedIn || accountScope === 'guest') {
+      friendsList = [];
+      incomingFriendRequests = [];
+      outgoingFriendRequests = [];
       unreadFriendMessages = 0;
+      popupFriendRequest = null;
       return;
     }
+
     const meta = loadUserProfileMeta(accountScope);
     const displayName = primaryAccount?.name || 'Pengguna ExCode';
     const username =
       meta.username ||
       deriveDefaultUsername(displayName, appUser?.email || '', githubUser?.login || '', accountScope);
-    void registerAndHeartbeatUser({
+    const isFb = Boolean(appUser?.uid);
+
+    const regRes = await registerAndHeartbeatUser({
       userId: accountScope,
       username,
       displayName,
@@ -217,8 +264,101 @@
         favoriteLanguage: activeTrackLang,
         rankTitle: xp >= 400 ? 'Arsitek Kode' : xp >= 200 ? 'Analis Alur' : 'Perintis Kode'
       },
-      isFirebaseAuth: Boolean(appUser?.uid)
+      isFirebaseAuth: isFb
     });
+
+    if (isFb && !regRes.cloudOk && !regRes.backendOk) {
+      cloudRuleWarning = true;
+    } else if (regRes.cloudOk || regRes.backendOk) {
+      cloudRuleWarning = false;
+    }
+
+    const snap = await resolveFriendshipsSnapshot(
+      accountScope,
+      forceCloud ? null : cloudFriendshipRecords,
+      isFb,
+      forceCloud
+    );
+    friendsList = snap.friends;
+    incomingFriendRequests = snap.incomingRequests;
+    outgoingFriendRequests = snap.outgoingRequests;
+    updateIncomingPopupAndBadge(snap.friends, snap.incomingRequests, accountScope);
+  }
+
+  async function handleRespondFriendRequest(pairId: string, action: 'accept' | 'reject' | 'remove') {
+    await respondRealFriendRequest(accountScope, pairId, action, Boolean(appUser?.uid));
+    if (popupFriendRequest?.pairId === pairId) {
+      popupFriendRequest = null;
+    }
+    if (action === 'accept') {
+      sound.playFanfare();
+    }
+    await refreshFriendshipsAndPresence(true);
+  }
+
+  let lastFriendScope = '';
+  $effect(() => {
+    purgeLegacyDummyFriends(accountScope);
+    if (accountScope !== lastFriendScope) {
+      lastFriendScope = accountScope;
+      seenPopupPairIds.clear();
+      popupFriendRequest = null;
+      cloudFriendshipRecords = null;
+    }
+    if (!isLoggedIn || accountScope === 'guest') {
+      friendsList = [];
+      incomingFriendRequests = [];
+      outgoingFriendRequests = [];
+      unreadFriendMessages = 0;
+      return;
+    }
+    profileTheme;
+    xp;
+    streak;
+    energy;
+    void refreshFriendshipsAndPresence(false);
+  });
+
+  $effect(() => {
+    if (!isLoggedIn || accountScope === 'guest') return;
+    const isFb = Boolean(appUser?.uid);
+    const unsub = subscribeFriendshipsRealtime(
+      accountScope,
+      isFb,
+      (records) => {
+        cloudFriendshipRecords = records;
+        void resolveFriendshipsSnapshot(accountScope, records, isFb, false).then((snap) => {
+          friendsList = snap.friends;
+          incomingFriendRequests = snap.incomingRequests;
+          outgoingFriendRequests = snap.outgoingRequests;
+          updateIncomingPopupAndBadge(snap.friends, snap.incomingRequests, accountScope);
+        });
+      },
+      () => {
+        cloudRuleWarning = true;
+      }
+    );
+    return () => unsub();
+  });
+
+  onMount(() => {
+    const poll = setInterval(() => {
+      if (isLoggedIn && accountScope !== 'guest') {
+        void refreshFriendshipsAndPresence(true);
+      }
+    }, 10_000);
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'excode_shared_friendships_v1' || e.key === 'excode_shared_messages_v1') {
+        void refreshFriendshipsAndPresence(false);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+
+    return () => {
+      clearInterval(poll);
+      window.removeEventListener('storage', onStorage);
+    };
   });
 
   function openPathLesson(lesson: ActivePathLesson) {
@@ -1056,6 +1196,13 @@
           myCompletedLessons={completedLessons}
           myCorrectQuizzes={correctQuizzes}
           myFavoriteLang={activeTrackLang}
+          friends={friendsList}
+          incomingRequests={incomingFriendRequests}
+          outgoingRequests={outgoingFriendRequests}
+          {cloudRuleWarning}
+          openRequestsSignal={openFriendRequestsSignal}
+          onRefreshFriendships={refreshFriendshipsAndPresence}
+          onRespondFriendRequest={handleRespondFriendRequest}
           {onLoginGoogle}
           {onLoginGithub}
           onUnreadCountChange={(count) => (unreadFriendMessages = count)}
@@ -1540,4 +1687,84 @@
       <span>Profil</span>
     </button>
   </nav>
+
+  <!-- ================= POP-UP NOTIFIKASI PERMINTAAN PERTEMANAN ALA ML (POJOK KANAN BAWAH) ================= -->
+  {#if popupFriendRequest}
+    {@const req = popupFriendRequest}
+    {@const reqTheme = buildDiscordThemeStyles(req.user.profileTheme)}
+    <div
+      role="status"
+      aria-live="polite"
+      style="background: {reqTheme.cardSurfaceBg}; border-color: {reqTheme.cardBorderColor};"
+      class="fixed bottom-20 md:bottom-5 right-4 z-50 w-[335px] max-w-[calc(100vw-2rem)] rounded-2xl border-2 border-b-4 shadow-xl overflow-hidden animate-pop"
+    >
+      <div class="h-1.5 w-full" style="background: {reqTheme.bannerGradient};"></div>
+      <div class="p-3.5 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-black uppercase tracking-wider">
+            <span class="w-2 h-2 rounded-full bg-amber-500 animate-ping"></span>
+            Permintaan Pertemanan
+          </span>
+          <button
+            type="button"
+            onclick={() => (popupFriendRequest = null)}
+            aria-label="Tutup notifikasi"
+            class="w-6 h-6 rounded-full hover:bg-gray-200/70 text-gray-500 font-black text-xs flex items-center justify-center cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="flex items-center gap-3">
+          <div class="relative shrink-0">
+            <UserAvatar
+              src={req.user.avatarUrl}
+              alt={req.user.displayName}
+              sizeClass="w-11 h-11"
+              borderClass="border-2 border-white shadow-2xs"
+            />
+            <span
+              class="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-white {req.user.status === 'online'
+                ? 'bg-[#58cc02]'
+                : 'bg-gray-400'}"
+            ></span>
+          </div>
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-black text-gray-800 truncate">{req.user.displayName}</p>
+            <p class="text-[11px] font-bold text-gray-500 truncate">
+              @{req.user.username} ingin berteman ({req.user.stats.xp} EXP)
+            </p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            onclick={() => void handleRespondFriendRequest(req.pairId, 'accept')}
+            class="duo-btn duo-green flex-1 py-2 text-[11px]"
+          >
+            Terima ✓
+          </button>
+          <button
+            type="button"
+            onclick={() => void handleRespondFriendRequest(req.pairId, 'reject')}
+            class="duo-btn duo-outline px-3 py-2 text-[11px] bg-white!"
+          >
+            Tolak
+          </button>
+          <button
+            type="button"
+            onclick={() => {
+              popupFriendRequest = null;
+              activeTab = 'friends';
+              openFriendRequestsSignal += 1;
+            }}
+            class="duo-btn duo-blue px-3 py-2 text-[11px]"
+          >
+            Cek
+          </button>
+        </div>
+      </div>
+    </div>
+  {/if}
 </div>

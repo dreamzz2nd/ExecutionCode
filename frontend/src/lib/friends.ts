@@ -5,6 +5,7 @@ import {
   type ProfileThemeConfig
 } from './profileThemes';
 import {
+  fetchCloudFriendshipsOnce,
   fetchCloudUsersByIds,
   listCloudRegisteredUsers,
   makeFriendshipPairId,
@@ -507,7 +508,8 @@ export interface RealFriendsSnapshot {
 export async function resolveFriendshipsSnapshot(
   currentUserId: string,
   cloudRecords: CloudFriendshipRecord[] | null,
-  isFirebaseAuth: boolean
+  isFirebaseAuth: boolean,
+  forceFetchCloud = false
 ): Promise<RealFriendsSnapshot> {
   const localMap = loadSharedFriendships();
   const combined = new Map<string, CloudFriendshipRecord>();
@@ -518,8 +520,14 @@ export async function resolveFriendshipsSnapshot(
     }
   }
 
-  if (cloudRecords) {
-    for (const r of cloudRecords) {
+  let effectiveCloud = cloudRecords;
+  if (isFirebaseAuth && (forceFetchCloud || effectiveCloud === null)) {
+    const fetched = await fetchCloudFriendshipsOnce(currentUserId);
+    if (fetched) effectiveCloud = fetched;
+  }
+
+  if (effectiveCloud) {
+    for (const r of effectiveCloud) {
       combined.set(r.id, r);
       localMap[r.id] = r;
     }

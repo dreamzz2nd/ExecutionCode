@@ -21,21 +21,18 @@
     markLocalThreadRead,
     purgeLegacyDummyFriends,
     registerAndHeartbeatUser,
-    resolveFriendshipsSnapshot,
     sanitizeUsername,
     saveLocalMessageForPair,
     saveUserProfileMeta,
     searchRegisteredUsers,
     sendRealFriendRequest,
     sendRealPrivateMessage,
-    subscribeFriendshipsRealtime,
     subscribeMessagesRealtime,
-    respondRealFriendRequest,
     type FriendProfile,
     type FriendRequestItem,
     type PrivateMessage
   } from '../friends';
-  import { makeFriendshipPairId, type CloudFriendshipRecord } from '../firebase';
+  import { makeFriendshipPairId } from '../firebase';
 
   interface Props {
     accountScope: string;
@@ -53,6 +50,13 @@
     myCompletedLessons: number;
     myCorrectQuizzes: number;
     myFavoriteLang: LanguageId;
+    friends?: FriendProfile[];
+    incomingRequests?: FriendRequestItem[];
+    outgoingRequests?: FriendRequestItem[];
+    cloudRuleWarning?: boolean;
+    openRequestsSignal?: number;
+    onRefreshFriendships?: (forceCloud?: boolean) => Promise<void>;
+    onRespondFriendRequest?: (pairId: string, action: 'accept' | 'reject' | 'remove') => Promise<void>;
     onLoginGoogle?: () => void;
     onLoginGithub?: () => void;
     onUnreadCountChange?: (count: number) => void;
@@ -74,15 +78,18 @@
     myCompletedLessons,
     myCorrectQuizzes,
     myFavoriteLang,
+    friends = [],
+    incomingRequests = [],
+    outgoingRequests = [],
+    cloudRuleWarning = false,
+    openRequestsSignal = 0,
+    onRefreshFriendships,
+    onRespondFriendRequest,
     onLoginGoogle,
     onLoginGithub,
     onUnreadCountChange
   }: Props = $props();
 
-  let friends = $state<FriendProfile[]>([]);
-  let incomingRequests = $state<FriendRequestItem[]>([]);
-  let outgoingRequests = $state<FriendRequestItem[]>([]);
-  let cloudFriendshipRecords = $state<CloudFriendshipRecord[] | null>(null);
   let messagesByPeer = $state<Record<string, PrivateMessage[]>>({});
 
   let selectedFriendId = $state<string>('');
@@ -98,6 +105,10 @@
   let addFriendFeedback = $state('');
   let sentPendingIds = $state<string[]>([]);
 
+  // Modal Cek Request Pertemanan
+  let showRequestsModal = $state(false);
+  let isCheckingRequests = $state(false);
+
   // Pengaturan handle & bio sendiri
   let showHandleEditor = $state(false);
   let myUsername = $state('');
@@ -108,7 +119,6 @@
   let chatScrollEl = $state<HTMLDivElement | null>(null);
   let detailPaneEl = $state<HTMLDivElement | null>(null);
   let miniProfileFriend = $state<FriendProfile | null>(null);
-  let cloudRuleWarning = $state(false);
 
   // Muat meta profil (username/bio) per scope & bersihkan sisa data dummy lama
   let lastScope = '';
@@ -122,15 +132,26 @@
         meta.username ||
         deriveDefaultUsername(currentUserName, currentUserEmail, currentGithubLogin, scope);
       myBio = meta.bio || 'Aktif belajar & bedah kode di ExCode.';
-      friends = [];
-      incomingRequests = [];
-      outgoingRequests = [];
-      cloudFriendshipRecords = null;
       messagesByPeer = {};
       selectedFriendId = '';
       directoryResults = [];
       addFriendFeedback = '';
-      cloudRuleWarning = false;
+      sentPendingIds = [];
+      showRequestsModal = false;
+    }
+  });
+
+  $effect(() => {
+    if (!selectedFriendId && friends.length > 0) {
+      selectedFriendId = friends[0].id;
+    }
+  });
+
+  let lastOpenSignal = 0;
+  $effect(() => {
+    if (openRequestsSignal > lastOpenSignal) {
+      lastOpenSignal = openRequestsSignal;
+      void openRequestsChecker();
     }
   });
 
@@ -148,9 +169,13 @@
     };
   }
 
-  async function syncPresenceAndDirectory() {
+  async function syncPresenceAndDirectory(forceCloud = false) {
     if (!isLoggedIn || accountScope === 'guest') return;
-    const res = await registerAndHeartbeatUser({
+    if (onRefreshFriendships) {
+      await onRefreshFriendships(forceCloud);
+      return;
+    }
+    await registerAndHeartbeatUser({
       userId: accountScope,
       username: myUsername || deriveDefaultUsername(currentUserName, currentUserEmail, currentGithubLogin, accountScope),
       displayName: currentUserName,
@@ -161,65 +186,20 @@
       stats: buildMyStats(),
       isFirebaseAuth
     });
-    if (isFirebaseAuth && !res.cloudOk && !res.backendOk) {
-      cloudRuleWarning = true;
-    } else if (res.cloudOk || res.backendOk) {
-      cloudRuleWarning = false;
-    }
+  }
 
-    const snapshot = await resolveFriendshipsSnapshot(
-      accountScope,
-      cloudFriendshipRecords,
-      isFirebaseAuth
-    );
-    friends = snapshot.friends;
-    incomingRequests = snapshot.incomingRequests;
-    outgoingRequests = snapshot.outgoingRequests;
-
-    if (!selectedFriendId && snapshot.friends.length > 0) {
-      selectedFriendId = snapshot.friends[0].id;
+  async function openRequestsChecker() {
+    showRequestsModal = true;
+    isCheckingRequests = true;
+    try {
+      await syncPresenceAndDirectory(true);
+    } finally {
+      isCheckingRequests = false;
     }
   }
 
-  // Subscribe real-time friendships (Firestore)
-  $effect(() => {
-    if (!isLoggedIn || accountScope === 'guest') return;
-    const unsub = subscribeFriendshipsRealtime(
-      accountScope,
-      isFirebaseAuth,
-      (records) => {
-        cloudFriendshipRecords = records;
-        void resolveFriendshipsSnapshot(accountScope, records, isFirebaseAuth).then((snap) => {
-          friends = snap.friends;
-          incomingRequests = snap.incomingRequests;
-          outgoingRequests = snap.outgoingRequests;
-          if (!selectedFriendId && snap.friends.length > 0) {
-            selectedFriendId = snap.friends[0].id;
-          }
-        });
-      },
-      () => {
-        cloudRuleWarning = true;
-      }
-    );
-    return () => unsub();
-  });
-
-  // Refresh heartbeat saat profil/tema/stats berubah atau interval 25 detik
-  $effect(() => {
-    if (!isLoggedIn || accountScope === 'guest') return;
-    myProfileTheme;
-    myXp;
-    myStreak;
-    myEnergy;
-    void syncPresenceAndDirectory();
-  });
-
   onMount(() => {
-    const timer = setInterval(() => {
-      void syncPresenceAndDirectory();
-    }, 25_000);
-    return () => clearInterval(timer);
+    void syncPresenceAndDirectory(true);
   });
 
   const unreadByPeer = $derived.by(() => {
@@ -387,20 +367,19 @@
       addFriendFeedback = `Permintaan pertemanan terkirim ke ${targetUser.displayName} (@${targetUser.username}).`;
       sound.playSuccess();
     }
-    await syncPresenceAndDirectory();
+    await syncPresenceAndDirectory(true);
   }
 
   async function handleRespondRequest(pairId: string, action: 'accept' | 'reject' | 'remove') {
-    await respondRealFriendRequest(accountScope, pairId, action, isFirebaseAuth);
-    if (action === 'accept') {
-      sound.playFanfare();
-    } else if (action === 'remove') {
+    if (onRespondFriendRequest) {
+      await onRespondFriendRequest(pairId, action);
+    }
+    if (action === 'remove') {
       miniProfileFriend = null;
       if (selectedFriend && makeFriendshipPairId(accountScope, selectedFriend.id) === pairId) {
         selectedFriendId = '';
       }
     }
-    await syncPresenceAndDirectory();
   }
 
   async function handleSaveMyHandle(e: SubmitEvent) {
@@ -510,7 +489,20 @@
         </p>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onclick={() => void openRequestsChecker()}
+          class="duo-btn duo-outline px-3.5 py-2.5 text-xs gap-1.5 bg-white! relative"
+        >
+          <span>📩</span>
+          <span>Cek Request</span>
+          {#if incomingRequests.length > 0}
+            <span class="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none">
+              {incomingRequests.length}
+            </span>
+          {/if}
+        </button>
         <button
           type="button"
           onclick={toggleAddFriendPanel}
@@ -1247,6 +1239,139 @@
             <span>💬</span>
             <span>Pesan</span>
           </button>
+        </div>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<!-- ================= MODAL CEK REQUEST PERTEMANAN ================= -->
+{#if showRequestsModal}
+  <div
+    role="dialog"
+    aria-modal="true"
+    aria-label="Cek Request Pertemanan"
+    tabindex="-1"
+    onkeydown={(e) => {
+      if (e.key === 'Escape') showRequestsModal = false;
+    }}
+    class="fixed inset-0 z-50 flex items-center justify-center p-4"
+  >
+    <button
+      type="button"
+      aria-label="Tutup modal cek request"
+      onclick={() => (showRequestsModal = false)}
+      class="fixed inset-0 bg-black/50 backdrop-blur-[1px] border-0 cursor-default"
+    ></button>
+
+    <div class="relative z-10 w-full max-w-lg rounded-3xl overflow-hidden bg-white border-2 border-gray-200 border-b-4 shadow-xl animate-pop">
+      <div class="px-5 py-4 border-b-2 border-gray-100 flex items-center justify-between gap-3">
+        <div>
+          <h3 class="text-lg font-black text-gray-800">Cek Request Pertemanan</h3>
+          <p class="text-[11px] font-bold text-gray-400">
+            Periksa permintaan pertemanan yang masuk atau sedang menunggu konfirmasi.
+          </p>
+        </div>
+        <button
+          type="button"
+          onclick={() => (showRequestsModal = false)}
+          aria-label="Tutup"
+          class="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 font-black text-sm flex items-center justify-center cursor-pointer"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="p-5 space-y-5 max-h-[70vh] overflow-y-auto">
+        <!-- Permintaan Masuk -->
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between">
+            <p class="text-xs font-black uppercase tracking-wider text-amber-600">
+              Permintaan Masuk ({incomingRequests.length})
+            </p>
+            <button
+              type="button"
+              disabled={isCheckingRequests}
+              onclick={() => void openRequestsChecker()}
+              class="text-xs font-black text-[#1cb0f6] hover:underline cursor-pointer disabled:opacity-50"
+            >
+              {isCheckingRequests ? 'Memeriksa...' : '↻ Periksa Ulang'}
+            </button>
+          </div>
+
+          {#if incomingRequests.length === 0}
+            <div class="p-4 rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50 text-center text-xs font-bold text-gray-400">
+              Belum ada permintaan pertemanan masuk saat ini.
+            </div>
+          {:else}
+            <div class="space-y-2.5">
+              {#each incomingRequests as req}
+                {@const reqTheme = buildDiscordThemeStyles(req.user.profileTheme)}
+                <div
+                  class="p-3 rounded-2xl border-2 flex items-center justify-between gap-3 relative overflow-hidden"
+                  style="background: {reqTheme.softListBg}; border-color: {reqTheme.cardBorderColor};"
+                >
+                  <div class="absolute inset-x-0 top-0 h-1" style="background: {reqTheme.bannerGradient};"></div>
+                  <div class="flex items-center gap-3 min-w-0 pt-0.5">
+                    <UserAvatar src={req.user.avatarUrl} alt={req.user.displayName} sizeClass="w-11 h-11" />
+                    <div class="min-w-0">
+                      <p class="text-sm font-black text-gray-800 truncate">{req.user.displayName}</p>
+                      <p class="text-[11px] font-bold text-gray-500 truncate">
+                        @{req.user.username} • {req.user.stats.xp} EXP
+                      </p>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onclick={() => void handleRespondRequest(req.pairId, 'accept')}
+                      class="duo-btn duo-green px-3 py-1.5 text-[11px]"
+                    >
+                      Terima
+                    </button>
+                    <button
+                      type="button"
+                      onclick={() => void handleRespondRequest(req.pairId, 'reject')}
+                      class="duo-btn duo-outline px-3 py-1.5 text-[11px] bg-white!"
+                    >
+                      Tolak
+                    </button>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+
+        <!-- Permintaan Terkirim (Outgoing) -->
+        <div class="space-y-2.5 pt-2 border-t border-gray-100">
+          <p class="text-xs font-black uppercase tracking-wider text-gray-400">
+            Menunggu Konfirmasi Teman ({outgoingRequests.length})
+          </p>
+          {#if outgoingRequests.length === 0}
+            <p class="text-xs font-bold text-gray-400">Tidak ada permintaan keluar yang menunggu.</p>
+          {:else}
+            <div class="space-y-2">
+              {#each outgoingRequests as req}
+                <div class="p-3 rounded-2xl border border-gray-200 bg-gray-50 flex items-center justify-between gap-2.5">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <UserAvatar src={req.user.avatarUrl} alt={req.user.displayName} sizeClass="w-9 h-9" />
+                    <div class="min-w-0">
+                      <p class="text-xs font-black text-gray-800 truncate">{req.user.displayName}</p>
+                      <p class="text-[10px] font-bold text-gray-500 truncate">@{req.user.username}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onclick={() => void handleRespondRequest(req.pairId, 'reject')}
+                    class="duo-btn duo-outline px-3 py-1 text-[10px] text-rose-500 bg-white! shrink-0"
+                  >
+                    Batalkan
+                  </button>
+                </div>
+              {/each}
+            </div>
+          {/if}
         </div>
       </div>
     </div>

@@ -320,6 +320,24 @@ export async function fetchCloudUsersByIds(userIds: string[]): Promise<Record<st
   return result;
 }
 
+export async function fetchCloudFriendshipsOnce(userId: string): Promise<CloudFriendshipRecord[] | null> {
+  if (!userId) return null;
+  try {
+    const q = query(
+      collection(db, 'excode_friendships'),
+      where('participants', 'array-contains', userId)
+    );
+    const snap = await getDocs(q);
+    const records: CloudFriendshipRecord[] = [];
+    snap.forEach((d) => {
+      records.push(d.data() as CloudFriendshipRecord);
+    });
+    return records;
+  } catch {
+    return null;
+  }
+}
+
 export function subscribeCloudFriendships(
   userId: string,
   onChange: (records: CloudFriendshipRecord[]) => void,
@@ -357,18 +375,21 @@ export async function sendCloudFriendRequest(
   try {
     const pairId = makeFriendshipPairId(fromUserId, toUserId);
     const ref = doc(db, 'excode_friendships', pairId);
-    const existing = await getDoc(ref);
     const now = Date.now();
 
-    if (existing.exists()) {
-      const data = existing.data() as CloudFriendshipRecord;
-      if (data.status === 'accepted') return 'accepted';
-      // Jika pihak lawan sudah mengirim permintaan lebih dulu, otomatis terima!
-      if (data.fromUserId === toUserId && data.toUserId === fromUserId) {
-        await setDoc(ref, { status: 'accepted', updatedAt: now }, { merge: true });
-        return 'accepted';
+    try {
+      const existing = await getDoc(ref);
+      if (existing.exists()) {
+        const data = existing.data() as CloudFriendshipRecord;
+        if (data.status === 'accepted') return 'accepted';
+        if (data.fromUserId === toUserId && data.toUserId === fromUserId) {
+          await setDoc(ref, { status: 'accepted', updatedAt: now }, { merge: true });
+          return 'accepted';
+        }
+        return 'pending';
       }
-      return 'pending';
+    } catch {
+      // Lanjut buat dokumen baru jika baca dokumen yang belum ada ditolak rule
     }
 
     const participants = [fromUserId, toUserId].sort();

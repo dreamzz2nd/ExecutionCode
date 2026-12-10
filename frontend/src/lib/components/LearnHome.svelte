@@ -31,7 +31,12 @@
     type DailyActivityStats,
     type DailyQuestReward
   } from '../quests';
-  import { loadStoredMessages } from '../friends';
+  import {
+    deriveDefaultUsername,
+    loadUserProfileMeta,
+    purgeLegacyDummyFriends,
+    registerAndHeartbeatUser
+  } from '../friends';
   import {
     buildDiscordThemeStyles,
     DEFAULT_PROFILE_THEME,
@@ -183,13 +188,37 @@
   });
 
   $effect(() => {
-    const uid = accountScope === 'guest' ? 'guest:me' : accountScope;
-    const threads = loadStoredMessages(accountScope, uid);
-    let unread = 0;
-    for (const [peerId, list] of Object.entries(threads)) {
-      unread += list.filter((m) => m.senderId === peerId && !m.read).length;
+    purgeLegacyDummyFriends(accountScope);
+    if (!isLoggedIn || accountScope === 'guest') {
+      unreadFriendMessages = 0;
+      return;
     }
-    unreadFriendMessages = unread;
+    const meta = loadUserProfileMeta(accountScope);
+    const displayName = primaryAccount?.name || 'Pengguna ExCode';
+    const username =
+      meta.username ||
+      deriveDefaultUsername(displayName, appUser?.email || '', githubUser?.login || '', accountScope);
+    void registerAndHeartbeatUser({
+      userId: accountScope,
+      username,
+      displayName,
+      email: appUser?.email || '',
+      avatarUrl: primaryAccount?.avatar || '',
+      bio: meta.bio,
+      profileTheme,
+      stats: {
+        xp,
+        streak,
+        energy,
+        hearts,
+        completedLessons,
+        correctQuizzes,
+        accuracyPercent: correctQuizzes > 0 ? Math.min(99, 75 + correctQuizzes) : 85,
+        favoriteLanguage: activeTrackLang,
+        rankTitle: xp >= 400 ? 'Arsitek Kode' : xp >= 200 ? 'Analis Alur' : 'Perintis Kode'
+      },
+      isFirebaseAuth: Boolean(appUser?.uid)
+    });
   });
 
   function openPathLesson(lesson: ActivePathLesson) {
@@ -1013,7 +1042,11 @@
       {:else if activeTab === 'friends'}
         <FriendsPanel
           {accountScope}
+          {isLoggedIn}
+          isFirebaseAuth={Boolean(appUser?.uid)}
           currentUserName={primaryAccount ? primaryAccount.name : 'Pembelajar ExCode'}
+          currentUserEmail={appUser?.email || ''}
+          currentGithubLogin={githubUser?.login || ''}
           currentUserAvatar={primaryAccount?.avatar || ''}
           myProfileTheme={profileTheme}
           myXp={xp}
@@ -1023,6 +1056,8 @@
           myCompletedLessons={completedLessons}
           myCorrectQuizzes={correctQuizzes}
           myFavoriteLang={activeTrackLang}
+          {onLoginGoogle}
+          {onLoginGithub}
           onUnreadCountChange={(count) => (unreadFriendMessages = count)}
         />
       {:else if activeTab === 'profile'}

@@ -32,6 +32,7 @@ type FriendProfile struct {
 	ID           string        `json:"id"`
 	Username     string        `json:"username"`
 	DisplayName  string        `json:"display_name"`
+	Email        string        `json:"email,omitempty"`
 	AvatarURL    string        `json:"avatar_url,omitempty"`
 	Status       string        `json:"status"`
 	LastActiveAt int64         `json:"last_active_at"`
@@ -39,6 +40,15 @@ type FriendProfile struct {
 	Badges       []string      `json:"badges"`
 	ProfileTheme *ProfileTheme `json:"profile_theme,omitempty"`
 	Stats        FriendStats   `json:"stats"`
+}
+
+type FriendshipRecord struct {
+	ID         string `json:"id"`
+	FromUserID string `json:"from_user_id"`
+	ToUserID   string `json:"to_user_id"`
+	Status     string `json:"status"` // "pending" | "accepted"
+	CreatedAt  int64  `json:"created_at"`
+	UpdatedAt  int64  `json:"updated_at"`
 }
 
 type PrivateMessage struct {
@@ -54,14 +64,24 @@ type HeartbeatRequest struct {
 	UserID       string        `json:"user_id"`
 	Username     string        `json:"username"`
 	DisplayName  string        `json:"display_name"`
+	Email        string        `json:"email,omitempty"`
 	AvatarURL    string        `json:"avatar_url,omitempty"`
+	Bio          string        `json:"bio,omitempty"`
+	Offline      bool          `json:"offline,omitempty"`
 	ProfileTheme *ProfileTheme `json:"profile_theme,omitempty"`
 	Stats        FriendStats   `json:"stats"`
 }
 
 type AddFriendRequest struct {
 	UserID         string `json:"user_id"`
-	FriendUsername string `json:"friend_username"`
+	TargetUserID   string `json:"target_user_id,omitempty"`
+	FriendUsername string `json:"friend_username,omitempty"`
+}
+
+type RespondFriendRequest struct {
+	UserID string `json:"user_id"`
+	PairID string `json:"pair_id"`
+	Action string `json:"action"` // "accept" | "reject" | "remove"
 }
 
 type SendMessageRequest struct {
@@ -73,106 +93,12 @@ type SendMessageRequest struct {
 var friendsStore = struct {
 	sync.RWMutex
 	directory   map[string]FriendProfile
-	friendships map[string][]string
-	messages    map[string][]PrivateMessage
+	friendships map[string]FriendshipRecord // pairID -> record
+	messages    map[string][]PrivateMessage // pairID -> messages
 }{
 	directory:   make(map[string]FriendProfile),
-	friendships: make(map[string][]string),
+	friendships: make(map[string]FriendshipRecord),
 	messages:    make(map[string][]PrivateMessage),
-}
-
-func init() {
-	now := time.Now().UnixMilli()
-	seeds := []FriendProfile{
-		{
-			ID:           "friend:raka",
-			Username:     "rakapratama",
-			DisplayName:  "Raka Pratama",
-			Status:       "online",
-			LastActiveAt: now - 30_000,
-			Bio:          "Sedang bedah alur async JavaScript & Node.js.",
-			Badges:       []string{"Penjelajah JS", "Streak 7 Hari", "Bug Hunter"},
-			ProfileTheme: &ProfileTheme{PresetID: "sunset-amber", PrimaryColor: "#f59e0b", AccentColor: "#ef4444"},
-			Stats: FriendStats{
-				XP:               480,
-				Streak:           7,
-				Energy:           8,
-				Hearts:           5,
-				CompletedLessons: 14,
-				CorrectQuizzes:   42,
-				AccuracyPercent:  92,
-				FavoriteLanguage: "javascript",
-				RankTitle:        "Arsitek Kode",
-			},
-		},
-		{
-			ID:           "friend:sinta",
-			Username:     "sintawijaya",
-			DisplayName:  "Sinta Wijaya",
-			Status:       "online",
-			LastActiveAt: now - 45_000,
-			Bio:          "Fokus latihan Python & struktur data harian.",
-			Badges:       []string{"Master Python", "Rajin Misi"},
-			ProfileTheme: &ProfileTheme{PresetID: "ocean-pulse", PrimaryColor: "#0ea5e9", AccentColor: "#6366f1"},
-			Stats: FriendStats{
-				XP:               340,
-				Streak:           5,
-				Energy:           6,
-				Hearts:           5,
-				CompletedLessons: 11,
-				CorrectQuizzes:   31,
-				AccuracyPercent:  89,
-				FavoriteLanguage: "python",
-				RankTitle:        "Analis Alur",
-			},
-		},
-		{
-			ID:           "friend:bima",
-			Username:     "bimasaputra",
-			DisplayName:  "Bima Saputra",
-			Status:       "offline",
-			LastActiveAt: now - 42*60_000,
-			Bio:          "Lagi eksplorasi backend Go & REST API.",
-			Badges:       []string{"Gopher Pemula"},
-			ProfileTheme: &ProfileTheme{PresetID: "cyber-teal", PrimaryColor: "#14b8a6", AccentColor: "#0284c7"},
-			Stats: FriendStats{
-				XP:               195,
-				Streak:           3,
-				Energy:           4,
-				Hearts:           4,
-				CompletedLessons: 6,
-				CorrectQuizzes:   18,
-				AccuracyPercent:  84,
-				FavoriteLanguage: "go",
-				RankTitle:        "Perintis Kode",
-			},
-		},
-		{
-			ID:           "friend:nadia",
-			Username:     "nadiakusuma",
-			DisplayName:  "Nadia Kusuma",
-			Status:       "online",
-			LastActiveAt: now - 15_000,
-			Bio:          "Suka tantangan cari bug PHP & TypeScript.",
-			Badges:       []string{"Detektif Bug", "Teman Aktif"},
-			ProfileTheme: &ProfileTheme{PresetID: "berry-violet", PrimaryColor: "#8b5cf6", AccentColor: "#ec4899"},
-			Stats: FriendStats{
-				XP:               290,
-				Streak:           6,
-				Energy:           7,
-				Hearts:           5,
-				CompletedLessons: 9,
-				CorrectQuizzes:   27,
-				AccuracyPercent:  90,
-				FavoriteLanguage: "typescript",
-				RankTitle:        "Pemburu Bug",
-			},
-		},
-	}
-
-	for _, s := range seeds {
-		friendsStore.directory[s.ID] = s
-	}
 }
 
 func conversationKey(a, b string) string {
@@ -183,7 +109,7 @@ func conversationKey(a, b string) string {
 }
 
 func computeLiveStatus(p FriendProfile, nowMs int64) FriendProfile {
-	if strings.HasPrefix(p.ID, "friend:") {
+	if p.Status == "offline" && nowMs-p.LastActiveAt > 0 {
 		return p
 	}
 	if nowMs-p.LastActiveAt <= 2*60_000 {
@@ -196,8 +122,10 @@ func computeLiveStatus(p FriendProfile, nowMs int64) FriendProfile {
 
 func registerFriendsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/friends/list", enableCORS(handleFriendsList))
+	mux.HandleFunc("/api/friends/search", enableCORS(handleFriendsSearch))
 	mux.HandleFunc("/api/friends/heartbeat", enableCORS(handleFriendsHeartbeat))
 	mux.HandleFunc("/api/friends/add", enableCORS(handleFriendsAdd))
+	mux.HandleFunc("/api/friends/respond", enableCORS(handleFriendsRespond))
 	mux.HandleFunc("/api/friends/messages", enableCORS(handleFriendsMessages))
 }
 
@@ -208,44 +136,111 @@ func handleFriendsList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := strings.TrimSpace(r.URL.Query().Get("user_id"))
+	if userID == "" {
+		sendJSON(w, http.StatusBadRequest, Response{Success: false, Message: "user_id wajib diisi"})
+		return
+	}
 	nowMs := time.Now().UnixMilli()
 
 	friendsStore.RLock()
 	defer friendsStore.RUnlock()
 
-	seen := make(map[string]bool)
-	out := make([]FriendProfile, 0, len(friendsStore.directory))
+	friends := make([]FriendProfile, 0)
+	incoming := make([]map[string]any, 0)
+	outgoing := make([]map[string]any, 0)
 
-	if userID != "" {
-		for _, fid := range friendsStore.friendships[userID] {
-			if p, ok := friendsStore.directory[fid]; ok && fid != userID {
-				seen[fid] = true
-				out = append(out, computeLiveStatus(p, nowMs))
-			}
-		}
-	}
-
-	for id, p := range friendsStore.directory {
-		if id == userID || seen[id] {
+	for _, rec := range friendsStore.friendships {
+		if rec.FromUserID != userID && rec.ToUserID != userID {
 			continue
 		}
-		if strings.HasPrefix(id, "friend:") {
-			out = append(out, computeLiveStatus(p, nowMs))
+		peerID := rec.ToUserID
+		if rec.FromUserID != userID {
+			peerID = rec.FromUserID
+		}
+		peer, ok := friendsStore.directory[peerID]
+		if !ok {
+			continue
+		}
+		livePeer := computeLiveStatus(peer, nowMs)
+		if rec.Status == "accepted" {
+			friends = append(friends, livePeer)
+		} else if rec.ToUserID == userID {
+			incoming = append(incoming, map[string]any{
+				"pair_id":    rec.ID,
+				"created_at": rec.CreatedAt,
+				"user":       livePeer,
+			})
+		} else {
+			outgoing = append(outgoing, map[string]any{
+				"pair_id":    rec.ID,
+				"created_at": rec.CreatedAt,
+				"user":       livePeer,
+			})
 		}
 	}
 
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Status != out[j].Status {
-			return out[i].Status == "online"
+	sort.Slice(friends, func(i, j int) bool {
+		if friends[i].Status != friends[j].Status {
+			return friends[i].Status == "online"
 		}
-		return out[i].Stats.XP > out[j].Stats.XP
+		return friends[i].Stats.XP > friends[j].Stats.XP
 	})
 
 	sendJSON(w, http.StatusOK, Response{
 		Success: true,
 		Message: "Daftar teman berhasil dimuat",
 		Data: map[string]any{
-			"friends": out,
+			"friends":           friends,
+			"incoming_requests": incoming,
+			"outgoing_requests": outgoing,
+		},
+	})
+}
+
+func handleFriendsSearch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		sendJSON(w, http.StatusMethodNotAllowed, Response{Success: false, Message: "Metode harus GET"})
+		return
+	}
+
+	userID := strings.TrimSpace(r.URL.Query().Get("user_id"))
+	q := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(r.URL.Query().Get("q")), "@"))
+	nowMs := time.Now().UnixMilli()
+
+	friendsStore.RLock()
+	defer friendsStore.RUnlock()
+
+	results := make([]FriendProfile, 0)
+	for _, p := range friendsStore.directory {
+		if p.ID == userID {
+			continue
+		}
+		if q != "" {
+			matchUser := strings.Contains(strings.ToLower(p.Username), q)
+			matchName := strings.Contains(strings.ToLower(p.DisplayName), q)
+			matchEmail := strings.Contains(strings.ToLower(p.Email), q)
+			if !matchUser && !matchName && !matchEmail {
+				continue
+			}
+		}
+		results = append(results, computeLiveStatus(p, nowMs))
+	}
+
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].Status != results[j].Status {
+			return results[i].Status == "online"
+		}
+		return results[i].DisplayName < results[j].DisplayName
+	})
+	if len(results) > 30 {
+		results = results[:30]
+	}
+
+	sendJSON(w, http.StatusOK, Response{
+		Success: true,
+		Message: "Hasil pencarian pengguna",
+		Data: map[string]any{
+			"users": results,
 		},
 	})
 }
@@ -282,6 +277,15 @@ func handleFriendsHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if req.Stats.FavoriteLanguage == "" {
 		req.Stats.FavoriteLanguage = "javascript"
 	}
+	bio := strings.TrimSpace(req.Bio)
+	if bio == "" {
+		bio = "Aktif belajar di ExCode."
+	}
+
+	status := "online"
+	if req.Offline {
+		status = "offline"
+	}
 
 	nowMs := time.Now().UnixMilli()
 	friendsStore.Lock()
@@ -289,10 +293,11 @@ func handleFriendsHeartbeat(w http.ResponseWriter, r *http.Request) {
 		ID:           userID,
 		Username:     username,
 		DisplayName:  displayName,
+		Email:        strings.TrimSpace(req.Email),
 		AvatarURL:    strings.TrimSpace(req.AvatarURL),
-		Status:       "online",
+		Status:       status,
 		LastActiveAt: nowMs,
-		Bio:          "Aktif belajar di ExCode.",
+		Bio:          bio,
 		Badges:       []string{"Pembelajar ExCode"},
 		ProfileTheme: req.ProfileTheme,
 		Stats:        req.Stats,
@@ -301,9 +306,9 @@ func handleFriendsHeartbeat(w http.ResponseWriter, r *http.Request) {
 
 	sendJSON(w, http.StatusOK, Response{
 		Success: true,
-		Message: "Status online diperbarui",
+		Message: "Status pengguna diperbarui",
 		Data: map[string]any{
-			"status":         "online",
+			"status":         status,
 			"last_active_at": nowMs,
 		},
 	})
@@ -322,9 +327,10 @@ func handleFriendsAdd(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := strings.TrimSpace(req.UserID)
-	target := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(req.FriendUsername), "@"))
-	if userID == "" || target == "" {
-		sendJSON(w, http.StatusBadRequest, Response{Success: false, Message: "user_id dan username teman wajib diisi"})
+	targetID := strings.TrimSpace(req.TargetUserID)
+	targetUsername := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(req.FriendUsername), "@"))
+	if userID == "" || (targetID == "" && targetUsername == "") {
+		sendJSON(w, http.StatusBadRequest, Response{Success: false, Message: "user_id dan target teman wajib diisi"})
 		return
 	}
 
@@ -333,61 +339,113 @@ func handleFriendsAdd(w http.ResponseWriter, r *http.Request) {
 	defer friendsStore.Unlock()
 
 	var matched *FriendProfile
-	for _, p := range friendsStore.directory {
-		if p.ID != userID && (strings.ToLower(p.Username) == target || strings.ToLower(p.ID) == target) {
+	if targetID != "" {
+		if p, ok := friendsStore.directory[targetID]; ok && p.ID != userID {
 			cp := computeLiveStatus(p, nowMs)
 			matched = &cp
-			break
+		}
+	}
+	if matched == nil && targetUsername != "" {
+		for _, p := range friendsStore.directory {
+			if p.ID != userID && (strings.ToLower(p.Username) == targetUsername || strings.ToLower(p.Email) == targetUsername || strings.ToLower(p.ID) == targetUsername) {
+				cp := computeLiveStatus(p, nowMs)
+				matched = &cp
+				break
+			}
 		}
 	}
 
 	if matched == nil {
-		newID := "friend:custom:" + target
-		runes := []rune(target)
-		display := strings.ToUpper(string(runes[:1])) + string(runes[1:])
-		created := FriendProfile{
-			ID:           newID,
-			Username:     target,
-			DisplayName:  display,
-			Status:       "offline",
-			LastActiveAt: nowMs - 15*60_000,
-			Bio:          "Teman belajar baru di ExCode.",
-			Badges:       []string{"Teman Baru"},
-			Stats: FriendStats{
-				XP:               120,
-				Streak:           1,
-				Energy:           5,
-				Hearts:           5,
-				CompletedLessons: 2,
-				CorrectQuizzes:   6,
-				AccuracyPercent:  80,
-				FavoriteLanguage: "javascript",
-				RankTitle:        "Pembelajar Baru",
-			},
-		}
-		friendsStore.directory[newID] = created
-		matched = &created
+		sendJSON(w, http.StatusNotFound, Response{
+			Success: false,
+			Message: "Pengguna tidak ditemukan. Pastikan teman sudah terdaftar dan pernah login di ExCode.",
+		})
+		return
 	}
 
-	existing := friendsStore.friendships[userID]
-	alreadyAdded := false
-	for _, fid := range existing {
-		if fid == matched.ID {
-			alreadyAdded = true
-			break
+	pairID := conversationKey(userID, matched.ID)
+	if existing, ok := friendsStore.friendships[pairID]; ok {
+		if existing.Status == "pending" && existing.ToUserID == userID {
+			existing.Status = "accepted"
+			existing.UpdatedAt = nowMs
+			friendsStore.friendships[pairID] = existing
 		}
+		sendJSON(w, http.StatusOK, Response{
+			Success: true,
+			Message: "Status pertemanan diperbarui",
+			Data: map[string]any{
+				"friend":     matched,
+				"friendship": existing,
+			},
+		})
+		return
 	}
-	if !alreadyAdded {
-		friendsStore.friendships[userID] = append(existing, matched.ID)
+
+	rec := FriendshipRecord{
+		ID:         pairID,
+		FromUserID: userID,
+		ToUserID:   matched.ID,
+		Status:     "pending",
+		CreatedAt:  nowMs,
+		UpdatedAt:  nowMs,
 	}
+	friendsStore.friendships[pairID] = rec
 
 	sendJSON(w, http.StatusOK, Response{
 		Success: true,
-		Message: "Teman berhasil ditambahkan",
+		Message: "Permintaan pertemanan terkirim",
 		Data: map[string]any{
-			"friend": matched,
+			"friend":     matched,
+			"friendship": rec,
 		},
 	})
+}
+
+func handleFriendsRespond(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		sendJSON(w, http.StatusMethodNotAllowed, Response{Success: false, Message: "Metode harus POST"})
+		return
+	}
+
+	var req RespondFriendRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		sendJSON(w, http.StatusBadRequest, Response{Success: false, Message: "Format JSON tidak valid"})
+		return
+	}
+
+	userID := strings.TrimSpace(req.UserID)
+	pairID := strings.TrimSpace(req.PairID)
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	if userID == "" || pairID == "" {
+		sendJSON(w, http.StatusBadRequest, Response{Success: false, Message: "user_id dan pair_id wajib diisi"})
+		return
+	}
+
+	friendsStore.Lock()
+	defer friendsStore.Unlock()
+
+	rec, ok := friendsStore.friendships[pairID]
+	if !ok || (rec.FromUserID != userID && rec.ToUserID != userID) {
+		sendJSON(w, http.StatusNotFound, Response{Success: false, Message: "Permintaan pertemanan tidak ditemukan"})
+		return
+	}
+
+	switch action {
+	case "accept":
+		if rec.ToUserID != userID {
+			sendJSON(w, http.StatusForbidden, Response{Success: false, Message: "Hanya penerima yang dapat menerima permintaan ini"})
+			return
+		}
+		rec.Status = "accepted"
+		rec.UpdatedAt = time.Now().UnixMilli()
+		friendsStore.friendships[pairID] = rec
+		sendJSON(w, http.StatusOK, Response{Success: true, Message: "Permintaan pertemanan diterima", Data: map[string]any{"friendship": rec}})
+	case "reject", "remove":
+		delete(friendsStore.friendships, pairID)
+		sendJSON(w, http.StatusOK, Response{Success: true, Message: "Pertemanan dihapus"})
+	default:
+		sendJSON(w, http.StatusBadRequest, Response{Success: false, Message: "Aksi tidak valid"})
+	}
 }
 
 func handleFriendsMessages(w http.ResponseWriter, r *http.Request) {

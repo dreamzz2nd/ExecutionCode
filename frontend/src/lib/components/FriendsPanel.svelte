@@ -11,26 +11,39 @@
     type ProfileThemeConfig
   } from '../profileThemes';
   import {
-    addFriendRemote,
-    buildSeedReply,
-    fetchFriendsFromBackend,
-    fetchMessagesRemote,
+    countLocalUnreadForUser,
+    deriveDefaultUsername,
+    fetchMessagesFromBackend,
     formatLastSeen,
     formatMessageTime,
-    loadStoredFriends,
-    loadStoredMessages,
-    pickThemeForSeedOrUsername,
-    saveStoredFriends,
-    saveStoredMessages,
-    sendFriendsHeartbeat,
-    sendMessageRemote,
+    loadLocalMessagesForPair,
+    loadUserProfileMeta,
+    markLocalThreadRead,
+    purgeLegacyDummyFriends,
+    registerAndHeartbeatUser,
+    resolveFriendshipsSnapshot,
+    sanitizeUsername,
+    saveLocalMessageForPair,
+    saveUserProfileMeta,
+    searchRegisteredUsers,
+    sendRealFriendRequest,
+    sendRealPrivateMessage,
+    subscribeFriendshipsRealtime,
+    subscribeMessagesRealtime,
+    respondRealFriendRequest,
     type FriendProfile,
+    type FriendRequestItem,
     type PrivateMessage
   } from '../friends';
+  import { makeFriendshipPairId, type CloudFriendshipRecord } from '../firebase';
 
   interface Props {
     accountScope: string;
+    isLoggedIn: boolean;
+    isFirebaseAuth: boolean;
     currentUserName: string;
+    currentUserEmail?: string;
+    currentGithubLogin?: string;
     currentUserAvatar?: string;
     myProfileTheme?: ProfileThemeConfig;
     myXp: number;
@@ -40,12 +53,18 @@
     myCompletedLessons: number;
     myCorrectQuizzes: number;
     myFavoriteLang: LanguageId;
+    onLoginGoogle?: () => void;
+    onLoginGithub?: () => void;
     onUnreadCountChange?: (count: number) => void;
   }
 
   let {
     accountScope,
+    isLoggedIn,
+    isFirebaseAuth,
     currentUserName,
+    currentUserEmail = '',
+    currentGithubLogin = '',
     currentUserAvatar = '',
     myProfileTheme = DEFAULT_PROFILE_THEME,
     myXp,
@@ -55,60 +74,168 @@
     myCompletedLessons,
     myCorrectQuizzes,
     myFavoriteLang,
+    onLoginGoogle,
+    onLoginGithub,
     onUnreadCountChange
   }: Props = $props();
 
-  const currentUserId = $derived(accountScope === 'guest' ? 'guest:me' : accountScope);
-
   let friends = $state<FriendProfile[]>([]);
+  let incomingRequests = $state<FriendRequestItem[]>([]);
+  let outgoingRequests = $state<FriendRequestItem[]>([]);
+  let cloudFriendshipRecords = $state<CloudFriendshipRecord[] | null>(null);
   let messagesByPeer = $state<Record<string, PrivateMessage[]>>({});
+
   let selectedFriendId = $state<string>('');
   let detailTab = $state<'chat' | 'stats'>('chat');
   let statusFilter = $state<'all' | 'online' | 'offline'>('all');
   let searchQuery = $state('');
+
+  // Tambah Teman (cari sesama user terdaftar)
   let showAddFriend = $state(false);
-  let newFriendUsername = $state('');
+  let directorySearch = $state('');
+  let directoryResults = $state<FriendProfile[]>([]);
+  let isSearchingUsers = $state(false);
   let addFriendFeedback = $state('');
+  let sentPendingIds = $state<string[]>([]);
+
+  // Pengaturan handle & bio sendiri
+  let showHandleEditor = $state(false);
+  let myUsername = $state('');
+  let myBio = $state('');
+  let handleSavedNotice = $state('');
+
   let draftMessage = $state('');
-  let typingPeerId = $state<string | null>(null);
   let chatScrollEl = $state<HTMLDivElement | null>(null);
   let detailPaneEl = $state<HTMLDivElement | null>(null);
   let miniProfileFriend = $state<FriendProfile | null>(null);
+  let cloudRuleWarning = $state(false);
 
-  let lastLoadedScope = '';
+  // Muat meta profil (username/bio) per scope & bersihkan sisa data dummy lama
+  let lastScope = '';
   $effect(() => {
     const scope = accountScope;
-    const uid = currentUserId;
-    if (scope !== lastLoadedScope) {
-      lastLoadedScope = scope;
-      const loadedFriends = loadStoredFriends(scope);
-      const loadedMsgs = loadStoredMessages(scope, uid);
-      friends = loadedFriends;
-      messagesByPeer = loadedMsgs;
-      selectedFriendId = loadedFriends[0]?.id ?? '';
+    if (scope !== lastScope) {
+      lastScope = scope;
+      purgeLegacyDummyFriends(scope);
+      const meta = loadUserProfileMeta(scope);
+      myUsername =
+        meta.username ||
+        deriveDefaultUsername(currentUserName, currentUserEmail, currentGithubLogin, scope);
+      myBio = meta.bio || 'Aktif belajar & bedah kode di ExCode.';
+      friends = [];
+      incomingRequests = [];
+      outgoingRequests = [];
+      cloudFriendshipRecords = null;
+      messagesByPeer = {};
+      selectedFriendId = '';
+      directoryResults = [];
+      addFriendFeedback = '';
+      cloudRuleWarning = false;
     }
   });
 
+  function buildMyStats() {
+    return {
+      xp: myXp,
+      streak: myStreak,
+      energy: myEnergy,
+      hearts: myHearts,
+      completedLessons: myCompletedLessons,
+      correctQuizzes: myCorrectQuizzes,
+      accuracyPercent: myCorrectQuizzes > 0 ? Math.min(99, 75 + myCorrectQuizzes) : 85,
+      favoriteLanguage: myFavoriteLang,
+      rankTitle: myXp >= 400 ? 'Arsitek Kode' : myXp >= 200 ? 'Analis Alur' : 'Perintis Kode'
+    };
+  }
+
+  async function syncPresenceAndDirectory() {
+    if (!isLoggedIn || accountScope === 'guest') return;
+    const res = await registerAndHeartbeatUser({
+      userId: accountScope,
+      username: myUsername || deriveDefaultUsername(currentUserName, currentUserEmail, currentGithubLogin, accountScope),
+      displayName: currentUserName,
+      email: currentUserEmail,
+      avatarUrl: currentUserAvatar,
+      bio: myBio,
+      profileTheme: myProfileTheme,
+      stats: buildMyStats(),
+      isFirebaseAuth
+    });
+    if (isFirebaseAuth && !res.cloudOk && !res.backendOk) {
+      cloudRuleWarning = true;
+    } else if (res.cloudOk || res.backendOk) {
+      cloudRuleWarning = false;
+    }
+
+    const snapshot = await resolveFriendshipsSnapshot(
+      accountScope,
+      cloudFriendshipRecords,
+      isFirebaseAuth
+    );
+    friends = snapshot.friends;
+    incomingRequests = snapshot.incomingRequests;
+    outgoingRequests = snapshot.outgoingRequests;
+
+    if (!selectedFriendId && snapshot.friends.length > 0) {
+      selectedFriendId = snapshot.friends[0].id;
+    }
+  }
+
+  // Subscribe real-time friendships (Firestore)
   $effect(() => {
-    if (!lastLoadedScope) return;
-    saveStoredFriends(accountScope, friends);
+    if (!isLoggedIn || accountScope === 'guest') return;
+    const unsub = subscribeFriendshipsRealtime(
+      accountScope,
+      isFirebaseAuth,
+      (records) => {
+        cloudFriendshipRecords = records;
+        void resolveFriendshipsSnapshot(accountScope, records, isFirebaseAuth).then((snap) => {
+          friends = snap.friends;
+          incomingRequests = snap.incomingRequests;
+          outgoingRequests = snap.outgoingRequests;
+          if (!selectedFriendId && snap.friends.length > 0) {
+            selectedFriendId = snap.friends[0].id;
+          }
+        });
+      },
+      () => {
+        cloudRuleWarning = true;
+      }
+    );
+    return () => unsub();
   });
 
+  // Refresh heartbeat saat profil/tema/stats berubah atau interval 25 detik
   $effect(() => {
-    if (!lastLoadedScope) return;
-    saveStoredMessages(accountScope, messagesByPeer);
+    if (!isLoggedIn || accountScope === 'guest') return;
+    myProfileTheme;
+    myXp;
+    myStreak;
+    myEnergy;
+    void syncPresenceAndDirectory();
+  });
+
+  onMount(() => {
+    const timer = setInterval(() => {
+      void syncPresenceAndDirectory();
+    }, 25_000);
+    return () => clearInterval(timer);
   });
 
   const unreadByPeer = $derived.by(() => {
-    const counts: Record<string, number> = {};
+    if (!isLoggedIn || accountScope === 'guest') return {};
+    const localCounts = countLocalUnreadForUser(
+      accountScope,
+      friends.map((f) => f.id)
+    );
     for (const [peerId, msgs] of Object.entries(messagesByPeer)) {
-      counts[peerId] = msgs.filter((m) => m.senderId === peerId && !m.read).length;
+      localCounts[peerId] = msgs.filter((m) => m.senderId === peerId && !m.read).length;
     }
-    return counts;
+    return localCounts;
   });
 
   const totalUnread = $derived(
-    Object.values(unreadByPeer).reduce((acc, n) => acc + n, 0)
+    Object.values(unreadByPeer).reduce((acc, n) => acc + n, 0) + incomingRequests.length
   );
 
   $effect(() => {
@@ -141,12 +268,50 @@
   );
 
   const activeThread = $derived(
-    selectedFriend ? (messagesByPeer[selectedFriend.id] ?? []) : []
+    selectedFriend ? (messagesByPeer[selectedFriend.id] ?? loadLocalMessagesForPair(accountScope, selectedFriend.id)) : []
   );
 
   const xpDiff = $derived(selectedFriend ? myXp - selectedFriend.stats.xp : 0);
 
+  // Real-time chat subscription untuk teman terpilih
+  $effect(() => {
+    const peer = selectedFriend;
+    if (!isLoggedIn || !peer || accountScope === 'guest') return;
+
+    const initialLocal = loadLocalMessagesForPair(accountScope, peer.id);
+    if (initialLocal.length > 0) {
+      messagesByPeer = { ...messagesByPeer, [peer.id]: initialLocal };
+    }
+
+    const unsub = subscribeMessagesRealtime(accountScope, peer.id, isFirebaseAuth, (cloudMsgs) => {
+      const existing = messagesByPeer[peer.id] ?? [];
+      const byId = new Map(existing.map((m) => [m.id, m]));
+      for (const cm of cloudMsgs) {
+        byId.set(cm.id, detailTab === 'chat' && cm.senderId === peer.id ? { ...cm, read: true } : cm);
+      }
+      messagesByPeer = {
+        ...messagesByPeer,
+        [peer.id]: Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt)
+      };
+      if (detailTab === 'chat') scrollChatToBottom();
+    });
+
+    void fetchMessagesFromBackend(accountScope, peer.id).then((srvMsgs) => {
+      if (!srvMsgs || srvMsgs.length === 0) return;
+      const existing = messagesByPeer[peer.id] ?? [];
+      const byId = new Map(existing.map((m) => [m.id, m]));
+      for (const sm of srvMsgs) byId.set(sm.id, sm);
+      messagesByPeer = {
+        ...messagesByPeer,
+        [peer.id]: Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt)
+      };
+    });
+
+    return () => unsub();
+  });
+
   function markThreadRead(peerId: string) {
+    markLocalThreadRead(accountScope, peerId);
     const list = messagesByPeer[peerId];
     if (!list || !list.some((m) => m.senderId === peerId && !m.read)) return;
     messagesByPeer = {
@@ -169,74 +334,9 @@
     });
   }
 
-  async function refreshRemoteData() {
-    const cleanName = currentUserName.trim() || 'Pembelajar ExCode';
-    const cleanUsername = cleanName.toLowerCase().replace(/[^a-z0-9_]/g, '') || 'excode_user';
-    await sendFriendsHeartbeat({
-      userId: currentUserId,
-      username: cleanUsername,
-      displayName: cleanName,
-      avatarUrl: currentUserAvatar,
-      profileTheme: myProfileTheme,
-      stats: {
-        xp: myXp,
-        streak: myStreak,
-        energy: myEnergy,
-        hearts: myHearts,
-        completedLessons: myCompletedLessons,
-        correctQuizzes: myCorrectQuizzes,
-        accuracyPercent: myCorrectQuizzes > 0 ? Math.min(99, 75 + myCorrectQuizzes) : 85,
-        favoriteLanguage: myFavoriteLang,
-        rankTitle: myXp >= 400 ? 'Arsitek Kode' : myXp >= 200 ? 'Analis Alur' : 'Perintis Kode'
-      }
-    });
-
-    const remoteFriends = await fetchFriendsFromBackend(currentUserId);
-    if (remoteFriends && remoteFriends.length > 0) {
-      const localMap = new Map(friends.map((f) => [f.id, f]));
-      for (const rf of remoteFriends) {
-        localMap.set(rf.id, rf);
-      }
-      friends = Array.from(localMap.values());
-    }
-
-    if (selectedFriend) {
-      const remoteMsgs = await fetchMessagesRemote(currentUserId, selectedFriend.id);
-      if (remoteMsgs && remoteMsgs.length > 0) {
-        const existing = messagesByPeer[selectedFriend.id] ?? [];
-        const byId = new Map(existing.map((m) => [m.id, m]));
-        for (const rm of remoteMsgs) {
-          byId.set(rm.id, rm);
-        }
-        messagesByPeer = {
-          ...messagesByPeer,
-          [selectedFriend.id]: Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt)
-        };
-      }
-    }
-  }
-
-  onMount(() => {
-    void refreshRemoteData();
-    const timer = setInterval(() => {
-      void refreshRemoteData();
-    }, 25_000);
-    return () => clearInterval(timer);
-  });
-
   function openMiniProfile(friend: FriendProfile) {
     selectedFriendId = friend.id;
     miniProfileFriend = friend;
-    void fetchMessagesRemote(currentUserId, friend.id).then((remoteMsgs) => {
-      if (!remoteMsgs || remoteMsgs.length === 0) return;
-      const existing = messagesByPeer[friend.id] ?? [];
-      const byId = new Map(existing.map((m) => [m.id, m]));
-      for (const rm of remoteMsgs) byId.set(rm.id, rm);
-      messagesByPeer = {
-        ...messagesByPeer,
-        [friend.id]: Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt)
-      };
-    });
   }
 
   function selectFriend(friend: FriendProfile, tab?: 'chat' | 'stats') {
@@ -250,188 +350,395 @@
     queueMicrotask(() => {
       detailPaneEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
-    void fetchMessagesRemote(currentUserId, friend.id).then((remoteMsgs) => {
-      if (!remoteMsgs || remoteMsgs.length === 0) return;
-      const existing = messagesByPeer[friend.id] ?? [];
-      const byId = new Map(existing.map((m) => [m.id, m]));
-      for (const rm of remoteMsgs) byId.set(rm.id, rm);
-      messagesByPeer = {
-        ...messagesByPeer,
-        [friend.id]: Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt)
-      };
-    });
   }
 
-  async function handleAddFriend(e: SubmitEvent) {
-    e.preventDefault();
-    const raw = newFriendUsername.trim().replace(/^@+/, '');
-    if (!raw) {
-      addFriendFeedback = 'Masukkan username teman terlebih dahulu.';
-      return;
-    }
-
-    const exists = friends.find((f) => f.username.toLowerCase() === raw.toLowerCase());
-    if (exists) {
-      selectedFriendId = exists.id;
-      newFriendUsername = '';
-      showAddFriend = false;
-      addFriendFeedback = '';
-      return;
-    }
-
-    const remoteAdded = await addFriendRemote(currentUserId, raw);
-    const created: FriendProfile = remoteAdded ?? {
-      id: `friend:custom:${raw.toLowerCase()}`,
-      username: raw.toLowerCase(),
-      displayName: raw.charAt(0).toUpperCase() + raw.slice(1),
-      status: 'offline',
-      lastActiveAt: Date.now() - 12 * 60_000,
-      bio: 'Teman belajar baru di ExCode.',
-      badges: ['Teman Baru'],
-      profileTheme: pickThemeForSeedOrUsername(raw.toLowerCase()),
-      stats: {
-        xp: 140,
-        streak: 2,
-        energy: 5,
-        hearts: 5,
-        completedLessons: 3,
-        correctQuizzes: 9,
-        accuracyPercent: 85,
-        favoriteLanguage: 'javascript',
-        rankTitle: 'Pembelajar Baru'
-      }
-    };
-
-    friends = [created, ...friends];
-    selectedFriendId = created.id;
-    detailTab = 'stats';
-    newFriendUsername = '';
-    showAddFriend = false;
+  async function runUserSearch() {
+    if (!isLoggedIn) return;
+    isSearchingUsers = true;
     addFriendFeedback = '';
+    try {
+      directoryResults = await searchRegisteredUsers(accountScope, directorySearch, isFirebaseAuth);
+      if (directoryResults.length === 0) {
+        addFriendFeedback = directorySearch.trim()
+          ? `Tidak ditemukan pengguna terdaftar dengan kata kunci "${directorySearch.trim()}".`
+          : 'Belum ada pengguna lain yang terdaftar / online saat ini.';
+      }
+    } finally {
+      isSearchingUsers = false;
+    }
+  }
+
+  function toggleAddFriendPanel() {
+    showAddFriend = !showAddFriend;
+    addFriendFeedback = '';
+    if (showAddFriend) {
+      void runUserSearch();
+    }
+  }
+
+  async function handleSendRequestToUser(targetUser: FriendProfile) {
+    addFriendFeedback = '';
+    const status = await sendRealFriendRequest(accountScope, targetUser, isFirebaseAuth);
+    if (status === 'accepted') {
+      addFriendFeedback = `Kamu dan ${targetUser.displayName} sekarang berteman!`;
+      sound.playFanfare();
+    } else {
+      sentPendingIds = [...new Set([...sentPendingIds, targetUser.id])];
+      addFriendFeedback = `Permintaan pertemanan terkirim ke ${targetUser.displayName} (@${targetUser.username}).`;
+      sound.playSuccess();
+    }
+    await syncPresenceAndDirectory();
+  }
+
+  async function handleRespondRequest(pairId: string, action: 'accept' | 'reject' | 'remove') {
+    await respondRealFriendRequest(accountScope, pairId, action, isFirebaseAuth);
+    if (action === 'accept') {
+      sound.playFanfare();
+    } else if (action === 'remove') {
+      miniProfileFriend = null;
+      if (selectedFriend && makeFriendshipPairId(accountScope, selectedFriend.id) === pairId) {
+        selectedFriendId = '';
+      }
+    }
+    await syncPresenceAndDirectory();
+  }
+
+  async function handleSaveMyHandle(e: SubmitEvent) {
+    e.preventDefault();
+    const clean = sanitizeUsername(myUsername);
+    if (!clean || clean.length < 3) {
+      handleSavedNotice = 'Username minimal 3 karakter (huruf, angka, titik, atau _).';
+      return;
+    }
+    myUsername = clean;
+    saveUserProfileMeta(accountScope, { username: clean, bio: myBio.trim() });
+    showHandleEditor = false;
+    handleSavedNotice = `Profil @${clean} diperbarui!`;
     sound.playSuccess();
+    await syncPresenceAndDirectory();
   }
 
   async function handleSendMessage(e: SubmitEvent) {
     e.preventDefault();
     const peer = selectedFriend;
     const text = draftMessage.trim();
-    if (!peer || !text) return;
+    if (!peer || !text || !isLoggedIn) return;
 
     draftMessage = '';
-    const optimistic: PrivateMessage = {
-      id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      senderId: currentUserId,
-      receiverId: peer.id,
-      text,
-      createdAt: Date.now(),
-      read: true
-    };
+    const saved = await sendRealPrivateMessage(accountScope, peer.id, text, isFirebaseAuth);
+    saveLocalMessageForPair(accountScope, peer.id, saved);
 
-    messagesByPeer = {
-      ...messagesByPeer,
-      [peer.id]: [...(messagesByPeer[peer.id] ?? []), optimistic]
-    };
-    sound.playStep();
-    scrollChatToBottom();
-
-    const remoteSaved = await sendMessageRemote(currentUserId, peer.id, text);
-    if (remoteSaved) {
+    const current = messagesByPeer[peer.id] ?? [];
+    if (!current.some((m) => m.id === saved.id)) {
       messagesByPeer = {
         ...messagesByPeer,
-        [peer.id]: (messagesByPeer[peer.id] ?? []).map((m) =>
-          m.id === optimistic.id ? remoteSaved : m
-        )
+        [peer.id]: [...current, saved]
       };
     }
+    sound.playStep();
+    scrollChatToBottom();
+  }
 
-    // Jika teman komunitas seed sedang online, berikan balasan belajar singkat
-    if (peer.status === 'online' && peer.id.startsWith('friend:') && !peer.id.startsWith('friend:custom:')) {
-      typingPeerId = peer.id;
-      setTimeout(() => {
-        const replyText = buildSeedReply(peer, text);
-        const replyMsg: PrivateMessage = {
-          id: `reply-${Date.now()}`,
-          senderId: peer.id,
-          receiverId: currentUserId,
-          text: replyText,
-          createdAt: Date.now(),
-          read: selectedFriendId === peer.id && detailTab === 'chat'
-        };
-        messagesByPeer = {
-          ...messagesByPeer,
-          [peer.id]: [...(messagesByPeer[peer.id] ?? []), replyMsg]
-        };
-        typingPeerId = null;
-        scrollChatToBottom();
-      }, 850);
+  function relationshipStatusForUser(userId: string): 'friend' | 'incoming' | 'outgoing' | 'none' {
+    if (friends.some((f) => f.id === userId)) return 'friend';
+    if (incomingRequests.some((r) => r.user.id === userId)) return 'incoming';
+    if (outgoingRequests.some((r) => r.user.id === userId) || sentPendingIds.includes(userId)) {
+      return 'outgoing';
     }
+    return 'none';
   }
 </script>
 
-<div class="space-y-5">
-  <!-- Header Daftar Teman -->
-  <div class="duo-card p-5 bg-white flex flex-wrap items-center justify-between gap-4">
-    <div>
-      <div class="flex items-center gap-2 mb-1">
-        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#58a700] text-[10px] font-black uppercase tracking-wider">
-          <span class="w-2 h-2 rounded-full bg-[#58cc02] animate-pulse"></span>
-          {onlineCount} Online
-        </span>
-        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-500 text-[10px] font-black uppercase tracking-wider">
-          {offlineCount} Offline
-        </span>
-      </div>
-      <h2 class="text-2xl font-black text-gray-800">Daftar Teman</h2>
-      <p class="text-xs font-bold text-gray-500">
-        Pantau status online/offline teman, kirim pesan teks pribadi, dan lihat statistik belajar mereka.
-      </p>
+{#if !isLoggedIn}
+  <!-- Guard: Wajib Login untuk Pertemanan Nyata -->
+  <div class="duo-card p-8 bg-white text-center space-y-4 max-w-xl mx-auto">
+    <div class="w-16 h-16 rounded-2xl bg-emerald-50 border-2 border-emerald-200 text-[#58a700] flex items-center justify-center mx-auto">
+      <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a4 4 0 0 0-4-4h-1m-4 6H2v-2a4 4 0 0 1 4-4h7a4 4 0 0 1 4 4v2zm-4-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm7 2a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" />
+      </svg>
     </div>
-
-    <div class="flex items-center gap-2">
-      <button
-        type="button"
-        onclick={() => {
-          showAddFriend = !showAddFriend;
-          addFriendFeedback = '';
-        }}
-        class="duo-btn duo-blue px-4 py-2.5 text-xs gap-1.5"
-      >
-        <span>+</span>
-        <span>Tambah Teman</span>
-      </button>
+    <h2 class="text-2xl font-black text-gray-800">Daftar Teman Pengguna ExCode</h2>
+    <p class="text-xs sm:text-sm font-bold text-gray-500 max-w-md mx-auto leading-relaxed">
+      Login dengan akun Google atau GitHub terlebih dahulu agar akunmu terdaftar, bisa mencari sesama pengguna ExCode, mengirim permintaan teman, dan bertukar pesan teks pribadi.
+    </p>
+    <div class="flex flex-wrap items-center justify-center gap-3 pt-2">
+      {#if onLoginGoogle}
+        <button type="button" onclick={onLoginGoogle} class="duo-btn duo-outline px-5 py-2.5 text-xs bg-white!">
+          Login Google
+        </button>
+      {/if}
+      {#if onLoginGithub}
+        <button type="button" onclick={onLoginGithub} class="duo-btn duo-blue px-5 py-2.5 text-xs">
+          Login GitHub
+        </button>
+      {/if}
     </div>
   </div>
+{:else}
+<div class="space-y-5">
+  <!-- Header Daftar Teman -->
+  <div class="duo-card p-5 bg-white space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <div class="flex flex-wrap items-center gap-2 mb-1">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#58a700] text-[10px] font-black uppercase tracking-wider">
+            <span class="w-2 h-2 rounded-full bg-[#58cc02] animate-pulse"></span>
+            {onlineCount} Online
+          </span>
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-500 text-[10px] font-black uppercase tracking-wider">
+            {offlineCount} Offline
+          </span>
+          {#if incomingRequests.length > 0}
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-black uppercase tracking-wider">
+              {incomingRequests.length} Permintaan Masuk
+            </span>
+          {/if}
+        </div>
+        <h2 class="text-2xl font-black text-gray-800">Daftar Teman</h2>
+        <p class="text-xs font-bold text-gray-500">
+          Username kamu: <span class="text-[#1899d6] font-black">@{myUsername}</span>
+          <button
+            type="button"
+            onclick={() => {
+              showHandleEditor = !showHandleEditor;
+              handleSavedNotice = '';
+            }}
+            class="ml-1.5 text-[11px] font-black text-gray-400 hover:text-[#1cb0f6] underline cursor-pointer"
+          >
+            {showHandleEditor ? 'Tutup' : 'Ubah username / bio'}
+          </button>
+        </p>
+      </div>
 
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          onclick={toggleAddFriendPanel}
+          class="duo-btn duo-blue px-4 py-2.5 text-xs gap-1.5"
+        >
+          <span>+</span>
+          <span>{showAddFriend ? 'Tutup Pencarian' : 'Tambah Teman'}</span>
+        </button>
+      </div>
+    </div>
+
+    {#if handleSavedNotice}
+      <p class="text-xs font-black text-[#58a700]">{handleSavedNotice}</p>
+    {/if}
+
+    {#if showHandleEditor}
+      <form onsubmit={handleSaveMyHandle} class="p-3.5 rounded-2xl bg-gray-50 border border-gray-200 space-y-2.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label for="my-handle-input" class="block text-[10px] font-black uppercase text-gray-400 mb-1">
+              Username (untuk dicari teman)
+            </label>
+            <input
+              id="my-handle-input"
+              type="text"
+              bind:value={myUsername}
+              placeholder="contoh: zie_agatha"
+              class="w-full px-3 py-2 rounded-xl border-2 border-gray-200 bg-white text-xs font-bold text-gray-700 focus:outline-none focus:border-[#1cb0f6]"
+            />
+          </div>
+          <div>
+            <label for="my-bio-input" class="block text-[10px] font-black uppercase text-gray-400 mb-1">
+              Bio Singkat
+            </label>
+            <input
+              id="my-bio-input"
+              type="text"
+              bind:value={myBio}
+              placeholder="Ceritakan target belajarmu..."
+              class="w-full px-3 py-2 rounded-xl border-2 border-gray-200 bg-white text-xs font-bold text-gray-700 focus:outline-none focus:border-[#1cb0f6]"
+            />
+          </div>
+        </div>
+        <div class="flex justify-end">
+          <button type="submit" class="duo-btn duo-green px-4 py-2 text-xs">Simpan Identitas</button>
+        </div>
+      </form>
+    {/if}
+  </div>
+
+  {#if cloudRuleWarning}
+    <div class="duo-card p-3.5 bg-amber-50 border-amber-200 text-xs font-bold text-amber-800">
+      Info sinkronisasi cloud: pastikan Firestore Security Rules mengizinkan akses baca/tulis untuk pengguna login pada koleksi <code class="font-black">excode_users</code>, <code class="font-black">excode_friendships</code>, dan <code class="font-black">excode_chats</code> agar sinkron antar perangkat.
+    </div>
+  {/if}
+
+  <!-- Panel Cari & Tambah Teman Terdaftar -->
   {#if showAddFriend}
-    <form onsubmit={handleAddFriend} class="duo-card p-4 bg-[#f7feff] border-[#84d8ff] space-y-3 animate-pop">
+    <div class="duo-card p-5 bg-[#f7feff] border-[#84d8ff] space-y-4 animate-pop">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <label for="add-friend-input" class="text-xs font-black text-gray-700">
-          Tambah Teman dengan Username
-        </label>
+        <div>
+          <h3 class="text-sm font-black text-gray-800">Cari Pengguna ExCode Terdaftar</h3>
+          <p class="text-[11px] font-bold text-gray-500">
+            Ketik username, nama, atau email sesama pengguna untuk mengirim permintaan pertemanan.
+          </p>
+        </div>
         <button
           type="button"
           onclick={() => (showAddFriend = false)}
           class="text-xs font-black text-gray-400 hover:text-gray-600 cursor-pointer"
         >
-          Batal
+          Tutup ✕
         </button>
       </div>
-      <div class="flex flex-col sm:flex-row gap-2">
+
+      <form
+        onsubmit={(e) => {
+          e.preventDefault();
+          void runUserSearch();
+        }}
+        class="flex flex-col sm:flex-row gap-2"
+      >
         <input
-          id="add-friend-input"
           type="text"
-          bind:value={newFriendUsername}
-          placeholder="Contoh: @arifkoding atau budi_dev"
-          class="flex-1 px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-white text-sm font-bold text-gray-700 focus:outline-none focus:border-[#1cb0f6]"
+          bind:value={directorySearch}
+          placeholder="Cari @username, nama, atau email..."
+          class="flex-1 px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-white text-xs sm:text-sm font-bold text-gray-700 focus:outline-none focus:border-[#1cb0f6]"
         />
-        <button type="submit" class="duo-btn duo-green px-5 py-2.5 text-xs shrink-0">
-          Tambahkan
+        <button type="submit" disabled={isSearchingUsers} class="duo-btn duo-blue px-5 py-2.5 text-xs shrink-0">
+          {isSearchingUsers ? 'Mencari...' : 'Cari Pengguna'}
         </button>
-      </div>
+      </form>
+
       {#if addFriendFeedback}
-        <p class="text-xs font-bold text-rose-600">{addFriendFeedback}</p>
+        <p class="text-xs font-bold text-[#1899d6]">{addFriendFeedback}</p>
       {/if}
-    </form>
+
+      {#if directoryResults.length > 0}
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-0.5">
+          {#each directoryResults as user}
+            {@const rel = relationshipStatusForUser(user.id)}
+            {@const uTheme = buildDiscordThemeStyles(user.profileTheme)}
+            <div
+              class="p-3 rounded-2xl border-2 flex items-center justify-between gap-2.5 relative overflow-hidden"
+              style="background: {uTheme.softListBg}; border-color: {uTheme.cardBorderColor};"
+            >
+              <div class="absolute inset-x-0 top-0 h-1" style="background: {uTheme.bannerGradient};"></div>
+              <div class="flex items-center gap-2.5 min-w-0 pt-0.5">
+                <div class="relative shrink-0">
+                  <UserAvatar
+                    src={user.avatarUrl}
+                    alt={user.displayName}
+                    sizeClass="w-10 h-10"
+                    borderClass="border-2 {user.status === 'online' ? 'border-[#58cc02]' : 'border-gray-300'}"
+                  />
+                  <span
+                    class="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white {user.status === 'online'
+                      ? 'bg-[#58cc02]'
+                      : 'bg-gray-400'}"
+                  ></span>
+                </div>
+                <div class="min-w-0">
+                  <p class="text-xs font-black text-gray-800 truncate">{user.displayName}</p>
+                  <p class="text-[10px] font-bold text-gray-500 truncate">
+                    @{user.username} • {user.stats.xp} EXP
+                  </p>
+                </div>
+              </div>
+
+              <div class="shrink-0">
+                {#if rel === 'friend'}
+                  <span class="px-2.5 py-1 rounded-xl bg-emerald-100 text-[#58a700] text-[10px] font-black">
+                    Berteman ✓
+                  </span>
+                {:else if rel === 'outgoing'}
+                  <span class="px-2.5 py-1 rounded-xl bg-amber-100 text-amber-700 text-[10px] font-black">
+                    Menunggu
+                  </span>
+                {:else if rel === 'incoming'}
+                  {@const reqItem = incomingRequests.find((r) => r.user.id === user.id)}
+                  {#if reqItem}
+                    <button
+                      type="button"
+                      onclick={() => void handleRespondRequest(reqItem.pairId, 'accept')}
+                      class="duo-btn duo-green px-3 py-1.5 text-[10px]"
+                    >
+                      Terima
+                    </button>
+                  {/if}
+                {:else}
+                  <button
+                    type="button"
+                    onclick={() => void handleSendRequestToUser(user)}
+                    class="duo-btn duo-blue px-3 py-1.5 text-[10px]"
+                  >
+                    + Tambah
+                  </button>
+                {/if}
+              </div>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
+
+  <!-- Permintaan Pertemanan Masuk & Keluar -->
+  {#if incomingRequests.length > 0 || outgoingRequests.length > 0}
+    <div class="duo-card p-4 bg-white space-y-3">
+      {#if incomingRequests.length > 0}
+        <div class="space-y-2">
+          <p class="text-xs font-black uppercase tracking-wider text-amber-600">
+            Permintaan Pertemanan Masuk ({incomingRequests.length})
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {#each incomingRequests as req}
+              <div class="p-3 rounded-2xl border-2 border-amber-200 bg-amber-50/40 flex items-center justify-between gap-2.5">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <UserAvatar src={req.user.avatarUrl} alt={req.user.displayName} sizeClass="w-10 h-10" />
+                  <div class="min-w-0">
+                    <p class="text-xs font-black text-gray-800 truncate">{req.user.displayName}</p>
+                    <p class="text-[10px] font-bold text-gray-500 truncate">@{req.user.username} • {req.user.stats.xp} EXP</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onclick={() => void handleRespondRequest(req.pairId, 'accept')}
+                    class="duo-btn duo-green px-2.5 py-1.5 text-[10px]"
+                  >
+                    Terima
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => void handleRespondRequest(req.pairId, 'reject')}
+                    class="duo-btn duo-outline px-2.5 py-1.5 text-[10px] bg-white!"
+                  >
+                    Tolak
+                  </button>
+                </div>
+              </div>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      {#if outgoingRequests.length > 0}
+        <div class="space-y-2">
+          <p class="text-[11px] font-black uppercase tracking-wider text-gray-400">
+            Menunggu Konfirmasi ({outgoingRequests.length})
+          </p>
+          <div class="flex flex-wrap gap-2">
+            {#each outgoingRequests as req}
+              <div class="px-3 py-1.5 rounded-xl border border-gray-200 bg-gray-50 flex items-center gap-2 text-xs font-bold text-gray-600">
+                <span>@{req.user.username}</span>
+                <button
+                  type="button"
+                  onclick={() => void handleRespondRequest(req.pairId, 'reject')}
+                  class="text-[10px] font-black text-rose-500 hover:underline cursor-pointer"
+                >
+                  Batalkan
+                </button>
+              </div>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </div>
   {/if}
 
   <!-- Layout 2 Kolom: Daftar Teman (Kiri) + Chat / Statistik (Kanan) -->
@@ -476,9 +783,23 @@
         </button>
       </div>
 
-      <!-- List Teman -->
+      <!-- List Teman Nyata -->
       <div class="space-y-2 max-h-[500px] overflow-y-auto pr-0.5">
-        {#if filteredFriends.length === 0}
+        {#if friends.length === 0}
+          <div class="py-10 px-4 text-center space-y-3">
+            <p class="text-sm font-black text-gray-700">Belum Ada Teman</p>
+            <p class="text-xs font-bold text-gray-400 leading-relaxed">
+              Klik tombol <strong>+ Tambah Teman</strong> di atas untuk mencari dan berteman dengan sesama pengguna ExCode yang sudah terdaftar.
+            </p>
+            <button
+              type="button"
+              onclick={toggleAddFriendPanel}
+              class="duo-btn duo-blue px-4 py-2 text-xs"
+            >
+              Cari Pengguna Terdaftar
+            </button>
+          </div>
+        {:else if filteredFriends.length === 0}
           <div class="py-8 text-center text-xs font-bold text-gray-400">
             Tidak ada teman yang sesuai filter.
           </div>
@@ -666,7 +987,7 @@
                 </div>
               {:else}
                 {#each activeThread as msg}
-                  {@const isMine = msg.senderId === currentUserId}
+                  {@const isMine = msg.senderId === accountScope}
                   <div class="flex {isMine ? 'justify-end' : 'justify-start'}">
                     <div
                       class="max-w-[80%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm font-bold shadow-2xs {isMine
@@ -680,14 +1001,6 @@
                     </div>
                   </div>
                 {/each}
-              {/if}
-
-              {#if typingPeerId === selectedFriend.id}
-                <div class="flex justify-start">
-                  <div class="bg-white border-2 border-gray-200 rounded-2xl rounded-bl-xs px-3.5 py-2 text-xs font-bold text-gray-400 animate-pulse">
-                    {selectedFriend.displayName} sedang mengetik...
-                  </div>
-                </div>
               {/if}
             </div>
 
@@ -770,10 +1083,9 @@
               </div>
             </div>
 
-            <!-- Lencana Teman -->
-            {#if selectedFriend.badges.length > 0}
-              <div class="space-y-2">
-                <p class="text-xs font-black uppercase tracking-wider text-gray-400">Lencana yang Diraih</p>
+            <!-- Lencana & Opsi Hapus Teman -->
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              {#if selectedFriend.badges.length > 0}
                 <div class="flex flex-wrap gap-2">
                   {#each selectedFriend.badges as badge}
                     <span class="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 text-xs font-black">
@@ -781,18 +1093,34 @@
                     </span>
                   {/each}
                 </div>
-              </div>
-            {/if}
+              {/if}
+              <button
+                type="button"
+                onclick={() =>
+                  void handleRespondRequest(
+                    makeFriendshipPairId(accountScope, selectedFriend.id),
+                    'remove'
+                  )}
+                class="text-xs font-black text-rose-500 hover:underline cursor-pointer"
+              >
+                Hapus dari Daftar Teman
+              </button>
+            </div>
           </div>
         {/if}
       {:else}
         <div class="flex-1 flex items-center justify-center p-8 text-center text-xs font-bold text-gray-400">
-          Pilih teman di sebelah kiri untuk melihat status, mengirim pesan pribadi, atau memeriksa statistiknya.
+          {#if friends.length === 0}
+            Tambahkan sesama pengguna ExCode terlebih dahulu untuk mulai berkirim pesan pribadi dan melihat statistiknya.
+          {:else}
+            Pilih teman di sebelah kiri untuk melihat status, mengirim pesan pribadi, atau memeriksa statistiknya.
+          {/if}
         </div>
       {/if}
     </div>
   </div>
 </div>
+{/if}
 
 <!-- ================= MODAL PROFIL SINGKAT ALA MOBILE LEGENDS + DISCORD PROFILE THEME ================= -->
 {#if miniProfileFriend}

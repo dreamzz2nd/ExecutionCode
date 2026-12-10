@@ -8,50 +8,77 @@ import (
 	"testing"
 )
 
-func TestFriendsListAndHeartbeat(t *testing.T) {
+func TestRealFriendsFlowAndRequests(t *testing.T) {
 	mux := http.NewServeMux()
 	registerFriendsRoutes(mux)
 
-	hbBody, _ := json.Marshal(HeartbeatRequest{
-		UserID:      "uid:tester-1",
-		Username:    "tester1",
-		DisplayName: "Tester Satu",
-		Stats: FriendStats{
-			XP:               250,
-			Streak:           4,
-			Energy:           6,
-			Hearts:           5,
-			CompletedLessons: 5,
-			CorrectQuizzes:   12,
-			AccuracyPercent:  88,
-			FavoriteLanguage: "python",
+	// Register User A & User B via heartbeat
+	for _, u := range []HeartbeatRequest{
+		{
+			UserID:      "uid:user-a",
+			Username:    "andi_dev",
+			DisplayName: "Andi Pratama",
+			Stats:       FriendStats{XP: 250, Streak: 4, Energy: 6, Hearts: 5, FavoriteLanguage: "python"},
 		},
-	})
-	reqHB := httptest.NewRequest(http.MethodPost, "/api/friends/heartbeat", bytes.NewReader(hbBody))
-	recHB := httptest.NewRecorder()
-	mux.ServeHTTP(recHB, reqHB)
-	if recHB.Code != http.StatusOK {
-		t.Fatalf("expected 200 from heartbeat, got %d", recHB.Code)
+		{
+			UserID:      "uid:user-b",
+			Username:    "budi_js",
+			DisplayName: "Budi Santoso",
+			Stats:       FriendStats{XP: 320, Streak: 5, Energy: 7, Hearts: 5, FavoriteLanguage: "javascript"},
+		},
+	} {
+		body, _ := json.Marshal(u)
+		req := httptest.NewRequest(http.MethodPost, "/api/friends/heartbeat", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 from heartbeat, got %d", rec.Code)
+		}
 	}
 
-	reqList := httptest.NewRequest(http.MethodGet, "/api/friends/list?user_id=uid:tester-1", nil)
+	// User A searches for User B
+	reqSearch := httptest.NewRequest(http.MethodGet, "/api/friends/search?user_id=uid:user-a&q=budi", nil)
+	recSearch := httptest.NewRecorder()
+	mux.ServeHTTP(recSearch, reqSearch)
+	if recSearch.Code != http.StatusOK {
+		t.Fatalf("expected 200 from search, got %d", recSearch.Code)
+	}
+
+	// User A sends friend request to User B
+	addBody, _ := json.Marshal(AddFriendRequest{UserID: "uid:user-a", FriendUsername: "budi_js"})
+	reqAdd := httptest.NewRequest(http.MethodPost, "/api/friends/add", bytes.NewReader(addBody))
+	recAdd := httptest.NewRecorder()
+	mux.ServeHTTP(recAdd, reqAdd)
+	if recAdd.Code != http.StatusOK {
+		t.Fatalf("expected 200 from add, got %d", recAdd.Code)
+	}
+
+	// User B accepts request from User A
+	respBody, _ := json.Marshal(RespondFriendRequest{
+		UserID: "uid:user-b",
+		PairID: conversationKey("uid:user-a", "uid:user-b"),
+		Action: "accept",
+	})
+	reqResp := httptest.NewRequest(http.MethodPost, "/api/friends/respond", bytes.NewReader(respBody))
+	recResp := httptest.NewRecorder()
+	mux.ServeHTTP(recResp, reqResp)
+	if recResp.Code != http.StatusOK {
+		t.Fatalf("expected 200 from respond accept, got %d", recResp.Code)
+	}
+
+	// Verify User A now sees User B in friends list
+	reqList := httptest.NewRequest(http.MethodGet, "/api/friends/list?user_id=uid:user-a", nil)
 	recList := httptest.NewRecorder()
 	mux.ServeHTTP(recList, reqList)
-	if recList.Code != http.StatusOK {
-		t.Fatalf("expected 200 from list, got %d", recList.Code)
-	}
-
 	var listResp struct {
 		Success bool `json:"success"`
 		Data    struct {
 			Friends []FriendProfile `json:"friends"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(recList.Body.Bytes(), &listResp); err != nil {
-		t.Fatalf("invalid json: %v", err)
-	}
-	if !listResp.Success || len(listResp.Data.Friends) == 0 {
-		t.Fatalf("expected seeded friends list, got %+v", listResp)
+	_ = json.Unmarshal(recList.Body.Bytes(), &listResp)
+	if !listResp.Success || len(listResp.Data.Friends) != 1 || listResp.Data.Friends[0].ID != "uid:user-b" {
+		t.Fatalf("expected User B in User A friends list, got %+v", listResp)
 	}
 }
 
@@ -60,9 +87,9 @@ func TestFriendsMessagesRoundTrip(t *testing.T) {
 	registerFriendsRoutes(mux)
 
 	msgBody, _ := json.Marshal(SendMessageRequest{
-		SenderID:   "uid:tester-1",
-		ReceiverID: "friend:raka",
-		Text:       "Halo Raka, lagi bedah kode apa?",
+		SenderID:   "uid:user-a",
+		ReceiverID: "uid:user-b",
+		Text:       "Halo Budi, ayo belajar bareng!",
 	})
 	reqPost := httptest.NewRequest(http.MethodPost, "/api/friends/messages", bytes.NewReader(msgBody))
 	recPost := httptest.NewRecorder()
@@ -71,7 +98,7 @@ func TestFriendsMessagesRoundTrip(t *testing.T) {
 		t.Fatalf("expected 200 from post message, got %d", recPost.Code)
 	}
 
-	reqGet := httptest.NewRequest(http.MethodGet, "/api/friends/messages?user_id=uid:tester-1&peer_id=friend:raka", nil)
+	reqGet := httptest.NewRequest(http.MethodGet, "/api/friends/messages?user_id=uid:user-a&peer_id=uid:user-b", nil)
 	recGet := httptest.NewRecorder()
 	mux.ServeHTTP(recGet, reqGet)
 	if recGet.Code != http.StatusOK {
@@ -87,7 +114,7 @@ func TestFriendsMessagesRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(recGet.Body.Bytes(), &getResp); err != nil {
 		t.Fatalf("invalid json: %v", err)
 	}
-	if len(getResp.Data.Messages) == 0 || getResp.Data.Messages[len(getResp.Data.Messages)-1].Text != "Halo Raka, lagi bedah kode apa?" {
+	if len(getResp.Data.Messages) == 0 || getResp.Data.Messages[len(getResp.Data.Messages)-1].Text != "Halo Budi, ayo belajar bareng!" {
 		t.Fatalf("expected sent message in thread, got %+v", getResp.Data.Messages)
 	}
 }

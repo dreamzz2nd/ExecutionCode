@@ -61,6 +61,7 @@
     saveStoredProfileTheme,
     type ProfileThemeConfig
   } from './lib/profileThemes';
+  import { markUserOffline } from './lib/friends';
   import type { ExCodeProject, ExecutionStep, WorkspaceNode } from './lib/types';
 
   const NAV_STORAGE_KEY = 'excode_nav_state_v1';
@@ -1364,6 +1365,9 @@
   }
 
   async function handleLogoutAll() {
+    if (currentAccountScope !== 'guest') {
+      await markUserOffline(currentAccountScope, Boolean(appUser?.uid));
+    }
     await logoutAllAuth();
     appUser = null;
     githubUser = null;

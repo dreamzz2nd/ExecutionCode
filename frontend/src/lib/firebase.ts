@@ -1,5 +1,18 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, doc, getDoc, setDoc } from 'firebase/firestore';
+import {
+  getFirestore,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  setDoc,
+  where
+} from 'firebase/firestore';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -197,5 +210,241 @@ export async function saveAccountWorkspaceToCloud(
     await setDoc(ref, payload, { merge: true });
   } catch {
     // Abaikan diam-diam jika Firestore belum diaktifkan atau offline
+  }
+}
+
+export interface CloudUserRecord {
+  id: string;
+  username: string;
+  displayName: string;
+  email?: string;
+  avatarUrl?: string;
+  status: 'online' | 'offline';
+  lastActiveAt: number;
+  bio: string;
+  badges: string[];
+  profileTheme?: {
+    presetId: string;
+    primaryColor: string;
+    accentColor: string;
+  };
+  stats: {
+    xp: number;
+    streak: number;
+    energy: number;
+    hearts: number;
+    completedLessons: number;
+    correctQuizzes: number;
+    accuracyPercent: number;
+    favoriteLanguage: string;
+    rankTitle: string;
+  };
+}
+
+export interface CloudFriendshipRecord {
+  id: string;
+  fromUserId: string;
+  toUserId: string;
+  participants: string[];
+  status: 'pending' | 'accepted';
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CloudChatMessage {
+  id: string;
+  senderId: string;
+  receiverId: string;
+  text: string;
+  createdAt: number;
+  read: boolean;
+}
+
+export function makeFriendshipPairId(userA: string, userB: string): string {
+  return userA < userB ? `${userA}__${userB}` : `${userB}__${userA}`;
+}
+
+export async function upsertCloudUserProfile(profile: CloudUserRecord): Promise<boolean> {
+  if (!profile.id) return false;
+  try {
+    const ref = doc(db, 'excode_users', profile.id);
+    await setDoc(ref, profile, { merge: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function markCloudUserOffline(userId: string): Promise<void> {
+  if (!userId) return;
+  try {
+    const ref = doc(db, 'excode_users', userId);
+    await setDoc(ref, { status: 'offline', lastActiveAt: Date.now() }, { merge: true });
+  } catch {
+    // ignore offline/rule errors
+  }
+}
+
+export async function listCloudRegisteredUsers(excludeUserId: string): Promise<CloudUserRecord[] | null> {
+  try {
+    const q = query(collection(db, 'excode_users'), limit(100));
+    const snap = await getDocs(q);
+    const out: CloudUserRecord[] = [];
+    snap.forEach((docSnap) => {
+      const data = docSnap.data() as CloudUserRecord;
+      if (data && data.id && data.id !== excludeUserId) {
+        out.push(data);
+      }
+    });
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchCloudUsersByIds(userIds: string[]): Promise<Record<string, CloudUserRecord>> {
+  const result: Record<string, CloudUserRecord> = {};
+  const unique = Array.from(new Set(userIds.filter(Boolean)));
+  await Promise.all(
+    unique.map(async (uid) => {
+      try {
+        const snap = await getDoc(doc(db, 'excode_users', uid));
+        if (snap.exists()) {
+          result[uid] = snap.data() as CloudUserRecord;
+        }
+      } catch {
+        // ignore single user lookup failure
+      }
+    })
+  );
+  return result;
+}
+
+export function subscribeCloudFriendships(
+  userId: string,
+  onChange: (records: CloudFriendshipRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  if (!userId) return () => {};
+  try {
+    const q = query(
+      collection(db, 'excode_friendships'),
+      where('participants', 'array-contains', userId)
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        const records: CloudFriendshipRecord[] = [];
+        snap.forEach((d) => {
+          records.push(d.data() as CloudFriendshipRecord);
+        });
+        onChange(records);
+      },
+      (err) => {
+        onError?.(err);
+      }
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function sendCloudFriendRequest(
+  fromUserId: string,
+  toUserId: string
+): Promise<'accepted' | 'pending' | null> {
+  if (!fromUserId || !toUserId || fromUserId === toUserId) return null;
+  try {
+    const pairId = makeFriendshipPairId(fromUserId, toUserId);
+    const ref = doc(db, 'excode_friendships', pairId);
+    const existing = await getDoc(ref);
+    const now = Date.now();
+
+    if (existing.exists()) {
+      const data = existing.data() as CloudFriendshipRecord;
+      if (data.status === 'accepted') return 'accepted';
+      // Jika pihak lawan sudah mengirim permintaan lebih dulu, otomatis terima!
+      if (data.fromUserId === toUserId && data.toUserId === fromUserId) {
+        await setDoc(ref, { status: 'accepted', updatedAt: now }, { merge: true });
+        return 'accepted';
+      }
+      return 'pending';
+    }
+
+    const participants = [fromUserId, toUserId].sort();
+    const record: CloudFriendshipRecord = {
+      id: pairId,
+      fromUserId,
+      toUserId,
+      participants,
+      status: 'pending',
+      createdAt: now,
+      updatedAt: now
+    };
+    await setDoc(ref, record);
+    return 'pending';
+  } catch {
+    return null;
+  }
+}
+
+export async function respondCloudFriendRequest(
+  pairId: string,
+  action: 'accept' | 'reject' | 'remove'
+): Promise<boolean> {
+  if (!pairId) return false;
+  try {
+    const ref = doc(db, 'excode_friendships', pairId);
+    if (action === 'accept') {
+      await setDoc(ref, { status: 'accepted', updatedAt: Date.now() }, { merge: true });
+    } else {
+      await deleteDoc(ref);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function subscribeCloudChatMessages(
+  userId: string,
+  peerId: string,
+  onMessages: (messages: CloudChatMessage[]) => void
+): () => void {
+  if (!userId || !peerId) return () => {};
+  try {
+    const convId = makeFriendshipPairId(userId, peerId);
+    const q = query(
+      collection(db, 'excode_chats', convId, 'messages'),
+      orderBy('createdAt', 'asc'),
+      limit(150)
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list: CloudChatMessage[] = [];
+        snap.forEach((d) => {
+          list.push(d.data() as CloudChatMessage);
+        });
+        onMessages(list);
+      },
+      () => {
+        // ignore rule/offline errors
+      }
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function sendCloudChatMessage(message: CloudChatMessage): Promise<boolean> {
+  if (!message.senderId || !message.receiverId || !message.text) return false;
+  try {
+    const convId = makeFriendshipPairId(message.senderId, message.receiverId);
+    const ref = doc(db, 'excode_chats', convId, 'messages', message.id);
+    await setDoc(ref, message);
+    return true;
+  } catch {
+    return false;
   }
 }

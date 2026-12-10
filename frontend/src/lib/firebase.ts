@@ -140,6 +140,7 @@ export async function loadAccountWorkspaceFromCloud(uid: string): Promise<{
   aiAnalyses?: Record<string, any>;
   onboardingProfile?: any;
   learningProgress?: any;
+  gamification?: Record<string, any>;
 } | null> {
   if (!uid) return null;
   try {
@@ -150,12 +151,14 @@ export async function loadAccountWorkspaceFromCloud(uid: string): Promise<{
     const hasProjects = Array.isArray(data?.projects);
     const hasOnboarding = data?.onboardingProfile && typeof data.onboardingProfile === 'object';
     const hasProgress = data?.learningProgress && typeof data.learningProgress === 'object';
-    if (hasProjects || hasOnboarding || hasProgress) {
+    const hasGamification = data?.gamification && typeof data.gamification === 'object';
+    if (hasProjects || hasOnboarding || hasProgress || hasGamification) {
       return {
         projects: hasProjects ? data.projects : [],
         aiAnalyses: data.aiAnalyses && typeof data.aiAnalyses === 'object' ? data.aiAnalyses : undefined,
         onboardingProfile: hasOnboarding ? data.onboardingProfile : undefined,
-        learningProgress: hasProgress ? data.learningProgress : undefined
+        learningProgress: hasProgress ? data.learningProgress : undefined,
+        gamification: hasGamification ? data.gamification : undefined
       };
     }
     return null;
@@ -169,7 +172,8 @@ export async function saveAccountWorkspaceToCloud(
   projects: any[],
   aiAnalyses: Record<string, any>,
   onboardingProfile?: any,
-  learningProgress?: any
+  learningProgress?: any,
+  gamification?: Record<string, any>
 ): Promise<void> {
   if (!uid) return;
   try {
@@ -186,6 +190,9 @@ export async function saveAccountWorkspaceToCloud(
     }
     if (learningProgress && typeof learningProgress === 'object') {
       payload.learningProgress = learningProgress;
+    }
+    if (gamification && typeof gamification === 'object') {
+      payload.gamification = gamification;
     }
     await setDoc(ref, payload, { merge: true });
   } catch {

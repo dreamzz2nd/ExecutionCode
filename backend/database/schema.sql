@@ -13,7 +13,10 @@ CREATE TABLE IF NOT EXISTS users (
     role ENUM('user', 'admin') NOT NULL DEFAULT 'user',
     streak INT DEFAULT 0,          -- 🔥 Hari berturut-turut belajar
     hearts INT DEFAULT 5,          -- ❤️ Sisa nyawa kuis
+    energy INT DEFAULT 5,          -- 🔋 Batre Energi harian
     xp INT DEFAULT 120,            -- 💎 Total poin XP
+    is_online BOOLEAN DEFAULT FALSE,
+    last_active_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
@@ -57,4 +60,42 @@ CREATE TABLE IF NOT EXISTS generated_quizzes (
     explanation TEXT,                       -- Pesan bersahabat dari maskot 🦉
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_code_hash (code_hash)
+);
+
+-- 5. TABEL KLAIM MISI HARIAN
+CREATE TABLE IF NOT EXISTS daily_quest_claims (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    quest_id VARCHAR(80) NOT NULL,
+    quest_date DATE NOT NULL,
+    reward_type ENUM('energy', 'hearts', 'xp', 'combo') NOT NULL,
+    reward_amount INT NOT NULL DEFAULT 0,
+    claimed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    UNIQUE KEY user_quest_date_unique (user_id, quest_id, quest_date)
+);
+
+-- 6. TABEL DAFTAR TEMAN
+CREATE TABLE IF NOT EXISTS friendships (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    friend_id INT NOT NULL,
+    status ENUM('accepted', 'pending') NOT NULL DEFAULT 'accepted',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (friend_id) REFERENCES users(id) ON DELETE CASCADE,
+    UNIQUE KEY unique_friendship (user_id, friend_id)
+);
+
+-- 7. TABEL PESAN TEKS PRIBADI TEMAN
+CREATE TABLE IF NOT EXISTS private_messages (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    sender_id INT NOT NULL,
+    receiver_id INT NOT NULL,
+    message_text TEXT NOT NULL,
+    is_read BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (receiver_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_conversation (sender_id, receiver_id, created_at)
 );

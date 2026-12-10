@@ -1,0 +1,897 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import UserAvatar from './UserAvatar.svelte';
+  import TechIcon from './TechIcon.svelte';
+  import { getLanguageById, type LanguageId } from '../languages';
+  import { sound } from '../audio';
+  import {
+    addFriendRemote,
+    buildSeedReply,
+    fetchFriendsFromBackend,
+    fetchMessagesRemote,
+    formatLastSeen,
+    formatMessageTime,
+    loadStoredFriends,
+    loadStoredMessages,
+    saveStoredFriends,
+    saveStoredMessages,
+    sendFriendsHeartbeat,
+    sendMessageRemote,
+    type FriendProfile,
+    type PrivateMessage
+  } from '../friends';
+
+  interface Props {
+    accountScope: string;
+    currentUserName: string;
+    currentUserAvatar?: string;
+    myXp: number;
+    myStreak: number;
+    myEnergy: number;
+    myHearts: number;
+    myCompletedLessons: number;
+    myCorrectQuizzes: number;
+    myFavoriteLang: LanguageId;
+    onUnreadCountChange?: (count: number) => void;
+  }
+
+  let {
+    accountScope,
+    currentUserName,
+    currentUserAvatar = '',
+    myXp,
+    myStreak,
+    myEnergy,
+    myHearts,
+    myCompletedLessons,
+    myCorrectQuizzes,
+    myFavoriteLang,
+    onUnreadCountChange
+  }: Props = $props();
+
+  const currentUserId = $derived(accountScope === 'guest' ? 'guest:me' : accountScope);
+
+  let friends = $state<FriendProfile[]>([]);
+  let messagesByPeer = $state<Record<string, PrivateMessage[]>>({});
+  let selectedFriendId = $state<string>('');
+  let detailTab = $state<'chat' | 'stats'>('chat');
+  let statusFilter = $state<'all' | 'online' | 'offline'>('all');
+  let searchQuery = $state('');
+  let showAddFriend = $state(false);
+  let newFriendUsername = $state('');
+  let addFriendFeedback = $state('');
+  let draftMessage = $state('');
+  let typingPeerId = $state<string | null>(null);
+  let chatScrollEl = $state<HTMLDivElement | null>(null);
+  let detailPaneEl = $state<HTMLDivElement | null>(null);
+  let miniProfileFriend = $state<FriendProfile | null>(null);
+
+  let lastLoadedScope = '';
+  $effect(() => {
+    const scope = accountScope;
+    const uid = currentUserId;
+    if (scope !== lastLoadedScope) {
+      lastLoadedScope = scope;
+      const loadedFriends = loadStoredFriends(scope);
+      const loadedMsgs = loadStoredMessages(scope, uid);
+      friends = loadedFriends;
+      messagesByPeer = loadedMsgs;
+      selectedFriendId = loadedFriends[0]?.id ?? '';
+    }
+  });
+
+  $effect(() => {
+    if (!lastLoadedScope) return;
+    saveStoredFriends(accountScope, friends);
+  });
+
+  $effect(() => {
+    if (!lastLoadedScope) return;
+    saveStoredMessages(accountScope, messagesByPeer);
+  });
+
+  const unreadByPeer = $derived.by(() => {
+    const counts: Record<string, number> = {};
+    for (const [peerId, msgs] of Object.entries(messagesByPeer)) {
+      counts[peerId] = msgs.filter((m) => m.senderId === peerId && !m.read).length;
+    }
+    return counts;
+  });
+
+  const totalUnread = $derived(
+    Object.values(unreadByPeer).reduce((acc, n) => acc + n, 0)
+  );
+
+  $effect(() => {
+    onUnreadCountChange?.(totalUnread);
+  });
+
+  const onlineCount = $derived(friends.filter((f) => f.status === 'online').length);
+  const offlineCount = $derived(friends.filter((f) => f.status === 'offline').length);
+
+  const filteredFriends = $derived.by(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return friends
+      .filter((f) => {
+        if (statusFilter !== 'all' && f.status !== statusFilter) return false;
+        if (!q) return true;
+        return (
+          f.displayName.toLowerCase().includes(q) ||
+          f.username.toLowerCase().includes(q) ||
+          f.stats.favoriteLanguage.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (a.status !== b.status) return a.status === 'online' ? -1 : 1;
+        return b.stats.xp - a.stats.xp;
+      });
+  });
+
+  const selectedFriend = $derived(
+    friends.find((f) => f.id === selectedFriendId) ?? filteredFriends[0] ?? null
+  );
+
+  const activeThread = $derived(
+    selectedFriend ? (messagesByPeer[selectedFriend.id] ?? []) : []
+  );
+
+  const xpDiff = $derived(selectedFriend ? myXp - selectedFriend.stats.xp : 0);
+
+  function markThreadRead(peerId: string) {
+    const list = messagesByPeer[peerId];
+    if (!list || !list.some((m) => m.senderId === peerId && !m.read)) return;
+    messagesByPeer = {
+      ...messagesByPeer,
+      [peerId]: list.map((m) => (m.senderId === peerId ? { ...m, read: true } : m))
+    };
+  }
+
+  $effect(() => {
+    if (selectedFriend && detailTab === 'chat') {
+      markThreadRead(selectedFriend.id);
+    }
+  });
+
+  function scrollChatToBottom() {
+    queueMicrotask(() => {
+      if (chatScrollEl) {
+        chatScrollEl.scrollTop = chatScrollEl.scrollHeight;
+      }
+    });
+  }
+
+  async function refreshRemoteData() {
+    const cleanName = currentUserName.trim() || 'Pembelajar ExCode';
+    const cleanUsername = cleanName.toLowerCase().replace(/[^a-z0-9_]/g, '') || 'excode_user';
+    await sendFriendsHeartbeat({
+      userId: currentUserId,
+      username: cleanUsername,
+      displayName: cleanName,
+      avatarUrl: currentUserAvatar,
+      stats: {
+        xp: myXp,
+        streak: myStreak,
+        energy: myEnergy,
+        hearts: myHearts,
+        completedLessons: myCompletedLessons,
+        correctQuizzes: myCorrectQuizzes,
+        accuracyPercent: myCorrectQuizzes > 0 ? Math.min(99, 75 + myCorrectQuizzes) : 85,
+        favoriteLanguage: myFavoriteLang,
+        rankTitle: myXp >= 400 ? 'Arsitek Kode' : myXp >= 200 ? 'Analis Alur' : 'Perintis Kode'
+      }
+    });
+
+    const remoteFriends = await fetchFriendsFromBackend(currentUserId);
+    if (remoteFriends && remoteFriends.length > 0) {
+      const localMap = new Map(friends.map((f) => [f.id, f]));
+      for (const rf of remoteFriends) {
+        localMap.set(rf.id, rf);
+      }
+      friends = Array.from(localMap.values());
+    }
+
+    if (selectedFriend) {
+      const remoteMsgs = await fetchMessagesRemote(currentUserId, selectedFriend.id);
+      if (remoteMsgs && remoteMsgs.length > 0) {
+        const existing = messagesByPeer[selectedFriend.id] ?? [];
+        const byId = new Map(existing.map((m) => [m.id, m]));
+        for (const rm of remoteMsgs) {
+          byId.set(rm.id, rm);
+        }
+        messagesByPeer = {
+          ...messagesByPeer,
+          [selectedFriend.id]: Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt)
+        };
+      }
+    }
+  }
+
+  onMount(() => {
+    void refreshRemoteData();
+    const timer = setInterval(() => {
+      void refreshRemoteData();
+    }, 25_000);
+    return () => clearInterval(timer);
+  });
+
+  function openMiniProfile(friend: FriendProfile) {
+    selectedFriendId = friend.id;
+    miniProfileFriend = friend;
+    void fetchMessagesRemote(currentUserId, friend.id).then((remoteMsgs) => {
+      if (!remoteMsgs || remoteMsgs.length === 0) return;
+      const existing = messagesByPeer[friend.id] ?? [];
+      const byId = new Map(existing.map((m) => [m.id, m]));
+      for (const rm of remoteMsgs) byId.set(rm.id, rm);
+      messagesByPeer = {
+        ...messagesByPeer,
+        [friend.id]: Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt)
+      };
+    });
+  }
+
+  function selectFriend(friend: FriendProfile, tab?: 'chat' | 'stats') {
+    selectedFriendId = friend.id;
+    miniProfileFriend = null;
+    if (tab) detailTab = tab;
+    if (!tab || tab === 'chat') {
+      markThreadRead(friend.id);
+      scrollChatToBottom();
+    }
+    queueMicrotask(() => {
+      detailPaneEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    void fetchMessagesRemote(currentUserId, friend.id).then((remoteMsgs) => {
+      if (!remoteMsgs || remoteMsgs.length === 0) return;
+      const existing = messagesByPeer[friend.id] ?? [];
+      const byId = new Map(existing.map((m) => [m.id, m]));
+      for (const rm of remoteMsgs) byId.set(rm.id, rm);
+      messagesByPeer = {
+        ...messagesByPeer,
+        [friend.id]: Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt)
+      };
+    });
+  }
+
+  async function handleAddFriend(e: SubmitEvent) {
+    e.preventDefault();
+    const raw = newFriendUsername.trim().replace(/^@+/, '');
+    if (!raw) {
+      addFriendFeedback = 'Masukkan username teman terlebih dahulu.';
+      return;
+    }
+
+    const exists = friends.find((f) => f.username.toLowerCase() === raw.toLowerCase());
+    if (exists) {
+      selectedFriendId = exists.id;
+      newFriendUsername = '';
+      showAddFriend = false;
+      addFriendFeedback = '';
+      return;
+    }
+
+    const remoteAdded = await addFriendRemote(currentUserId, raw);
+    const created: FriendProfile = remoteAdded ?? {
+      id: `friend:custom:${raw.toLowerCase()}`,
+      username: raw.toLowerCase(),
+      displayName: raw.charAt(0).toUpperCase() + raw.slice(1),
+      status: 'offline',
+      lastActiveAt: Date.now() - 12 * 60_000,
+      bio: 'Teman belajar baru di ExCode.',
+      badges: ['Teman Baru'],
+      stats: {
+        xp: 140,
+        streak: 2,
+        energy: 5,
+        hearts: 5,
+        completedLessons: 3,
+        correctQuizzes: 9,
+        accuracyPercent: 85,
+        favoriteLanguage: 'javascript',
+        rankTitle: 'Pembelajar Baru'
+      }
+    };
+
+    friends = [created, ...friends];
+    selectedFriendId = created.id;
+    detailTab = 'stats';
+    newFriendUsername = '';
+    showAddFriend = false;
+    addFriendFeedback = '';
+    sound.playSuccess();
+  }
+
+  async function handleSendMessage(e: SubmitEvent) {
+    e.preventDefault();
+    const peer = selectedFriend;
+    const text = draftMessage.trim();
+    if (!peer || !text) return;
+
+    draftMessage = '';
+    const optimistic: PrivateMessage = {
+      id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      senderId: currentUserId,
+      receiverId: peer.id,
+      text,
+      createdAt: Date.now(),
+      read: true
+    };
+
+    messagesByPeer = {
+      ...messagesByPeer,
+      [peer.id]: [...(messagesByPeer[peer.id] ?? []), optimistic]
+    };
+    sound.playStep();
+    scrollChatToBottom();
+
+    const remoteSaved = await sendMessageRemote(currentUserId, peer.id, text);
+    if (remoteSaved) {
+      messagesByPeer = {
+        ...messagesByPeer,
+        [peer.id]: (messagesByPeer[peer.id] ?? []).map((m) =>
+          m.id === optimistic.id ? remoteSaved : m
+        )
+      };
+    }
+
+    // Jika teman komunitas seed sedang online, berikan balasan belajar singkat
+    if (peer.status === 'online' && peer.id.startsWith('friend:') && !peer.id.startsWith('friend:custom:')) {
+      typingPeerId = peer.id;
+      setTimeout(() => {
+        const replyText = buildSeedReply(peer, text);
+        const replyMsg: PrivateMessage = {
+          id: `reply-${Date.now()}`,
+          senderId: peer.id,
+          receiverId: currentUserId,
+          text: replyText,
+          createdAt: Date.now(),
+          read: selectedFriendId === peer.id && detailTab === 'chat'
+        };
+        messagesByPeer = {
+          ...messagesByPeer,
+          [peer.id]: [...(messagesByPeer[peer.id] ?? []), replyMsg]
+        };
+        typingPeerId = null;
+        scrollChatToBottom();
+      }, 850);
+    }
+  }
+</script>
+
+<div class="space-y-5">
+  <!-- Header Daftar Teman -->
+  <div class="duo-card p-5 bg-white flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <div class="flex items-center gap-2 mb-1">
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#58a700] text-[10px] font-black uppercase tracking-wider">
+          <span class="w-2 h-2 rounded-full bg-[#58cc02] animate-pulse"></span>
+          {onlineCount} Online
+        </span>
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-500 text-[10px] font-black uppercase tracking-wider">
+          {offlineCount} Offline
+        </span>
+      </div>
+      <h2 class="text-2xl font-black text-gray-800">Daftar Teman</h2>
+      <p class="text-xs font-bold text-gray-500">
+        Pantau status online/offline teman, kirim pesan teks pribadi, dan lihat statistik belajar mereka.
+      </p>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <button
+        type="button"
+        onclick={() => {
+          showAddFriend = !showAddFriend;
+          addFriendFeedback = '';
+        }}
+        class="duo-btn duo-blue px-4 py-2.5 text-xs gap-1.5"
+      >
+        <span>+</span>
+        <span>Tambah Teman</span>
+      </button>
+    </div>
+  </div>
+
+  {#if showAddFriend}
+    <form onsubmit={handleAddFriend} class="duo-card p-4 bg-[#f7feff] border-[#84d8ff] space-y-3 animate-pop">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <label for="add-friend-input" class="text-xs font-black text-gray-700">
+          Tambah Teman dengan Username
+        </label>
+        <button
+          type="button"
+          onclick={() => (showAddFriend = false)}
+          class="text-xs font-black text-gray-400 hover:text-gray-600 cursor-pointer"
+        >
+          Batal
+        </button>
+      </div>
+      <div class="flex flex-col sm:flex-row gap-2">
+        <input
+          id="add-friend-input"
+          type="text"
+          bind:value={newFriendUsername}
+          placeholder="Contoh: @arifkoding atau budi_dev"
+          class="flex-1 px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-white text-sm font-bold text-gray-700 focus:outline-none focus:border-[#1cb0f6]"
+        />
+        <button type="submit" class="duo-btn duo-green px-5 py-2.5 text-xs shrink-0">
+          Tambahkan
+        </button>
+      </div>
+      {#if addFriendFeedback}
+        <p class="text-xs font-bold text-rose-600">{addFriendFeedback}</p>
+      {/if}
+    </form>
+  {/if}
+
+  <!-- Layout 2 Kolom: Daftar Teman (Kiri) + Chat / Statistik (Kanan) -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+    <!-- Kolom Kiri: Pencarian, Filter Status, & List Teman -->
+    <div class="lg:col-span-5 duo-card p-4 bg-white space-y-3.5">
+      <input
+        type="text"
+        bind:value={searchQuery}
+        placeholder="Cari teman atau bahasa..."
+        class="w-full px-3.5 py-2 rounded-xl border-2 border-gray-200 bg-gray-50 text-xs font-bold text-gray-700 focus:outline-none focus:border-[#1cb0f6] focus:bg-white"
+      />
+
+      <!-- Filter Online / Offline -->
+      <div class="grid grid-cols-3 gap-1.5 bg-gray-100 p-1 rounded-xl">
+        <button
+          type="button"
+          onclick={() => (statusFilter = 'all')}
+          class="py-1.5 rounded-lg text-[11px] font-black transition-colors cursor-pointer {statusFilter === 'all'
+            ? 'bg-white text-gray-800 shadow-2xs'
+            : 'text-gray-500 hover:text-gray-700'}"
+        >
+          Semua ({friends.length})
+        </button>
+        <button
+          type="button"
+          onclick={() => (statusFilter = 'online')}
+          class="py-1.5 rounded-lg text-[11px] font-black transition-colors cursor-pointer {statusFilter === 'online'
+            ? 'bg-white text-[#58a700] shadow-2xs'
+            : 'text-gray-500 hover:text-gray-700'}"
+        >
+          Online ({onlineCount})
+        </button>
+        <button
+          type="button"
+          onclick={() => (statusFilter = 'offline')}
+          class="py-1.5 rounded-lg text-[11px] font-black transition-colors cursor-pointer {statusFilter === 'offline'
+            ? 'bg-white text-gray-700 shadow-2xs'
+            : 'text-gray-500 hover:text-gray-700'}"
+        >
+          Offline ({offlineCount})
+        </button>
+      </div>
+
+      <!-- List Teman -->
+      <div class="space-y-2 max-h-[500px] overflow-y-auto pr-0.5">
+        {#if filteredFriends.length === 0}
+          <div class="py-8 text-center text-xs font-bold text-gray-400">
+            Tidak ada teman yang sesuai filter.
+          </div>
+        {:else}
+          {#each filteredFriends as friend}
+            {@const isSelected = selectedFriend?.id === friend.id}
+            {@const unread = unreadByPeer[friend.id] ?? 0}
+            {@const langInfo = getLanguageById(friend.stats.favoriteLanguage)}
+            <div
+              role="button"
+              tabindex="0"
+              onclick={() => openMiniProfile(friend)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  openMiniProfile(friend);
+                }
+              }}
+              class="w-full text-left p-3 rounded-2xl border-2 transition-all cursor-pointer {isSelected
+                ? 'bg-[#ddf4ff] border-[#84d8ff]'
+                : 'bg-white border-gray-200 hover:bg-gray-50'}"
+            >
+              <div class="flex items-center justify-between gap-2.5">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="relative shrink-0">
+                    <UserAvatar
+                      src={friend.avatarUrl}
+                      alt={friend.displayName}
+                      sizeClass="w-11 h-11"
+                      borderClass="border-2 {friend.status === 'online' ? 'border-[#58cc02]' : 'border-gray-300'}"
+                    />
+                    <span
+                      title={friend.status === 'online' ? 'Online' : 'Offline'}
+                      class="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-white {friend.status === 'online'
+                        ? 'bg-[#58cc02]'
+                        : 'bg-gray-400'}"
+                    ></span>
+                  </div>
+
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <p class="text-sm font-black text-gray-800 truncate">{friend.displayName}</p>
+                      {#if unread > 0}
+                        <span class="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none">
+                          {unread}
+                        </span>
+                      {/if}
+                    </div>
+                    <p class="text-[11px] font-bold {friend.status === 'online' ? 'text-[#58a700]' : 'text-gray-400'} truncate">
+                      {formatLastSeen(friend.lastActiveAt, friend.status)}
+                    </p>
+                  </div>
+                </div>
+
+                <div class="text-right shrink-0">
+                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-sky-50 text-[#1899d6] text-[11px] font-black">
+                    {friend.stats.xp} EXP
+                  </span>
+                  <div class="flex items-center justify-end gap-1 mt-1 text-[10px] font-extrabold text-gray-400">
+                    <TechIcon name={langInfo.defaultFileName} sizeClass="w-3.5 h-3.5" />
+                    <span>{langInfo.label}</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Quick Action Pills -->
+              <div class="flex items-center gap-2 mt-2.5 pt-2 border-t border-gray-200/70">
+                <button
+                  type="button"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    openMiniProfile(friend);
+                  }}
+                  class="flex-1 py-1 rounded-xl text-[11px] font-black transition-colors cursor-pointer bg-gray-100 text-gray-700 hover:bg-gray-200"
+                >
+                  👤 Profil Singkat
+                </button>
+                <button
+                  type="button"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    selectFriend(friend, 'chat');
+                  }}
+                  class="flex-1 py-1 rounded-xl text-[11px] font-black transition-colors cursor-pointer {isSelected && detailTab === 'chat'
+                    ? 'bg-[#1cb0f6] text-white'
+                    : 'bg-sky-50 text-[#1899d6] hover:bg-sky-100'}"
+                >
+                  💬 Pesan
+                </button>
+              </div>
+            </div>
+          {/each}
+        {/if}
+      </div>
+    </div>
+
+    <!-- Kolom Kanan: Pesan Teks Pribadi & Statistik Teman -->
+    <div bind:this={detailPaneEl} class="lg:col-span-7 duo-card bg-white overflow-hidden flex flex-col min-h-[540px]">
+      {#if selectedFriend}
+        {@const langInfo = getLanguageById(selectedFriend.stats.favoriteLanguage)}
+        <!-- Header Teman Terpilih (Klik untuk buka Profil Singkat) -->
+        <div class="p-4 border-b-2 border-gray-100 flex flex-wrap items-center justify-between gap-3 bg-gray-50/60">
+          <button
+            type="button"
+            onclick={() => openMiniProfile(selectedFriend)}
+            title="Lihat Profil Singkat"
+            class="flex items-center gap-3 min-w-0 text-left cursor-pointer group bg-transparent border-0 p-0"
+          >
+            <div class="relative shrink-0">
+              <UserAvatar
+                src={selectedFriend.avatarUrl}
+                alt={selectedFriend.displayName}
+                sizeClass="w-11 h-11"
+                borderClass="border-2 {selectedFriend.status === 'online' ? 'border-[#58cc02]' : 'border-gray-300'}"
+              />
+              <span
+                class="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-white {selectedFriend.status === 'online'
+                  ? 'bg-[#58cc02]'
+                  : 'bg-gray-400'}"
+              ></span>
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-black text-gray-800 truncate">{selectedFriend.displayName}</h3>
+                <span
+                  class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase {selectedFriend.status === 'online'
+                    ? 'bg-emerald-100 text-[#58a700]'
+                    : 'bg-gray-200 text-gray-600'}"
+                >
+                  {selectedFriend.status === 'online' ? 'Online' : 'Offline'}
+                </span>
+              </div>
+              <p class="text-[11px] font-bold text-gray-500 truncate">
+                @{selectedFriend.username} • {formatLastSeen(selectedFriend.lastActiveAt, selectedFriend.status)}
+              </p>
+            </div>
+          </button>
+
+          <div class="flex items-center gap-1.5 bg-gray-200/70 p-1 rounded-xl">
+            <button
+              type="button"
+              onclick={() => (detailTab = 'chat')}
+              class="px-3 py-1.5 rounded-lg text-xs font-black transition-colors cursor-pointer {detailTab === 'chat'
+                ? 'bg-white text-[#1899d6] shadow-2xs'
+                : 'text-gray-500 hover:text-gray-700'}"
+            >
+              Pesan Pribadi
+            </button>
+            <button
+              type="button"
+              onclick={() => (detailTab = 'stats')}
+              class="px-3 py-1.5 rounded-lg text-xs font-black transition-colors cursor-pointer {detailTab === 'stats'
+                ? 'bg-white text-[#58a700] shadow-2xs'
+                : 'text-gray-500 hover:text-gray-700'}"
+            >
+              Statistik Teman
+            </button>
+          </div>
+        </div>
+
+        {#if detailTab === 'chat'}
+          <!-- Tab Pesan Teks Pribadi -->
+          <div class="flex-1 flex flex-col min-h-[440px]">
+            {#if selectedFriend.status === 'offline'}
+              <div class="px-4 py-2 bg-gray-100 border-b border-gray-200 text-[11px] font-bold text-gray-500 text-center">
+                {selectedFriend.displayName} sedang offline — pesan teks tetap tersimpan dan dapat dibaca saat ia online kembali.
+              </div>
+            {/if}
+
+            <div bind:this={chatScrollEl} class="flex-1 p-4 space-y-3 overflow-y-auto max-h-[380px] bg-[#fafafa]">
+              {#if activeThread.length === 0}
+                <div class="h-full min-h-[240px] flex flex-col items-center justify-center text-center px-6 space-y-2">
+                  <p class="text-sm font-black text-gray-600">Belum ada pesan dengan {selectedFriend.displayName}</p>
+                  <p class="text-xs font-bold text-gray-400">
+                    Mulai obrolan pribadi untuk diskusi kode, bug, atau misi harian!
+                  </p>
+                </div>
+              {:else}
+                {#each activeThread as msg}
+                  {@const isMine = msg.senderId === currentUserId}
+                  <div class="flex {isMine ? 'justify-end' : 'justify-start'}">
+                    <div
+                      class="max-w-[80%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm font-bold shadow-2xs {isMine
+                        ? 'bg-[#1cb0f6] text-white rounded-br-xs'
+                        : 'bg-white border-2 border-gray-200 text-gray-700 rounded-bl-xs'}"
+                    >
+                      <p class="leading-relaxed whitespace-pre-wrap break-words">{msg.text}</p>
+                      <p class="text-[10px] mt-1 {isMine ? 'text-white/80 text-right' : 'text-gray-400'}">
+                        {formatMessageTime(msg.createdAt)} {isMine ? '✓✓' : ''}
+                      </p>
+                    </div>
+                  </div>
+                {/each}
+              {/if}
+
+              {#if typingPeerId === selectedFriend.id}
+                <div class="flex justify-start">
+                  <div class="bg-white border-2 border-gray-200 rounded-2xl rounded-bl-xs px-3.5 py-2 text-xs font-bold text-gray-400 animate-pulse">
+                    {selectedFriend.displayName} sedang mengetik...
+                  </div>
+                </div>
+              {/if}
+            </div>
+
+            <!-- Input Kirim Pesan Teks Pribadi -->
+            <form onsubmit={handleSendMessage} class="p-3.5 border-t-2 border-gray-100 bg-white flex items-center gap-2">
+              <input
+                type="text"
+                bind:value={draftMessage}
+                placeholder="Tulis pesan pribadi ke {selectedFriend.displayName}..."
+                class="flex-1 px-4 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-xs sm:text-sm font-bold text-gray-700 focus:outline-none focus:border-[#1cb0f6] focus:bg-white"
+              />
+              <button
+                type="submit"
+                disabled={!draftMessage.trim()}
+                class="duo-btn duo-blue px-4 py-2.5 text-xs shrink-0"
+              >
+                Kirim ➤
+              </button>
+            </form>
+          </div>
+        {:else}
+          <!-- Tab Statistik Teman -->
+          <div class="p-5 space-y-5 overflow-y-auto">
+            <div class="p-4 rounded-2xl border-2 border-gray-200 bg-gray-50/70 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-700 text-[10px] font-black uppercase">
+                  Peringkat: {selectedFriend.stats.rankTitle}
+                </span>
+                <div class="flex items-center gap-1.5 text-xs font-black text-gray-600">
+                  <TechIcon name={langInfo.defaultFileName} sizeClass="w-4 h-4" />
+                  <span>Bahasa Andalan: {langInfo.label}</span>
+                </div>
+              </div>
+              <p class="text-xs font-bold text-gray-600 leading-relaxed">{selectedFriend.bio}</p>
+            </div>
+
+            <!-- 4 Kartu Statistik Utama -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="p-3.5 rounded-2xl border-2 border-sky-200 bg-sky-50/50 text-center">
+                <p class="text-xl font-black text-[#1899d6]">{selectedFriend.stats.xp}</p>
+                <p class="text-[11px] font-extrabold text-gray-500 mt-0.5">Total EXP</p>
+              </div>
+              <div class="p-3.5 rounded-2xl border-2 border-orange-200 bg-orange-50/50 text-center">
+                <p class="text-xl font-black text-orange-500">{selectedFriend.stats.streak} Hari</p>
+                <p class="text-[11px] font-extrabold text-gray-500 mt-0.5">Streak Belajar</p>
+              </div>
+              <div class="p-3.5 rounded-2xl border-2 border-amber-200 bg-amber-50/50 text-center">
+                <p class="text-xl font-black text-amber-600">{selectedFriend.stats.energy}</p>
+                <p class="text-[11px] font-extrabold text-gray-500 mt-0.5">Batre Energi</p>
+              </div>
+              <div class="p-3.5 rounded-2xl border-2 border-emerald-200 bg-emerald-50/50 text-center">
+                <p class="text-xl font-black text-[#58a700]">{selectedFriend.stats.completedLessons}</p>
+                <p class="text-[11px] font-extrabold text-gray-500 mt-0.5">Pelajaran Selesai</p>
+              </div>
+            </div>
+
+            <!-- Akurasi & Kuis Benar -->
+            <div class="p-4 rounded-2xl border-2 border-gray-200 bg-white space-y-3">
+              <div class="flex items-center justify-between text-xs font-black">
+                <span class="text-gray-700">Akurasi Kuis ({selectedFriend.stats.correctQuizzes} jawaban benar)</span>
+                <span class="text-[#58a700]">{selectedFriend.stats.accuracyPercent}%</span>
+              </div>
+              <div class="w-full h-3 bg-gray-200 rounded-full overflow-hidden">
+                <div
+                  class="h-full bg-[#58cc02] rounded-full transition-all"
+                  style="width: {selectedFriend.stats.accuracyPercent}%"
+                ></div>
+              </div>
+
+              <!-- Perbandingan vs Kamu -->
+              <div class="pt-2 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+                <span class="text-gray-500">Perbandingan EXP denganmu:</span>
+                {#if xpDiff > 0}
+                  <span class="text-[#58a700] font-black">Kamu unggul +{xpDiff} EXP!</span>
+                {:else if xpDiff < 0}
+                  <span class="text-[#1899d6] font-black">Selisih {Math.abs(xpDiff)} EXP untuk menyalip</span>
+                {:else}
+                  <span class="text-amber-600 font-black">EXP kalian seimbang!</span>
+                {/if}
+              </div>
+            </div>
+
+            <!-- Lencana Teman -->
+            {#if selectedFriend.badges.length > 0}
+              <div class="space-y-2">
+                <p class="text-xs font-black uppercase tracking-wider text-gray-400">Lencana yang Diraih</p>
+                <div class="flex flex-wrap gap-2">
+                  {#each selectedFriend.badges as badge}
+                    <span class="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 text-xs font-black">
+                      🏅 {badge}
+                    </span>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      {:else}
+        <div class="flex-1 flex items-center justify-center p-8 text-center text-xs font-bold text-gray-400">
+          Pilih teman di sebelah kiri untuk melihat status, mengirim pesan pribadi, atau memeriksa statistiknya.
+        </div>
+      {/if}
+    </div>
+  </div>
+</div>
+
+<!-- ================= MODAL PROFIL SINGKAT ALA MOBILE LEGENDS ================= -->
+{#if miniProfileFriend}
+  {@const mp = miniProfileFriend}
+  {@const mpLang = getLanguageById(mp.stats.favoriteLanguage)}
+  <div
+    role="dialog"
+    aria-modal="true"
+    aria-label="Profil Singkat {mp.displayName}"
+    tabindex="-1"
+    onkeydown={(e) => {
+      if (e.key === 'Escape') miniProfileFriend = null;
+    }}
+    class="fixed inset-0 z-50 flex items-center justify-center p-4"
+  >
+    <button
+      type="button"
+      aria-label="Tutup modal profil singkat"
+      onclick={() => (miniProfileFriend = null)}
+      class="fixed inset-0 bg-black/50 backdrop-blur-[1px] border-0 cursor-default"
+    ></button>
+    <div
+      class="relative z-10 w-full max-w-sm rounded-3xl overflow-hidden bg-white border-2 border-gray-200 border-b-4 shadow-xl animate-pop"
+    >
+      <!-- Banner Atas Profil -->
+      <div class="relative px-5 pt-5 pb-10 {mp.status === 'online' ? 'bg-linear-to-r from-[#131f24] via-[#1c333d] to-[#1899d6]' : 'bg-linear-to-r from-[#1f2937] to-[#4b5563]'} text-white">
+        <div class="flex items-center justify-between">
+          <span
+            class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase {mp.status === 'online'
+              ? 'bg-[#58cc02] text-white'
+              : 'bg-white/20 text-gray-200'}"
+          >
+            <span class="w-1.5 h-1.5 rounded-full {mp.status === 'online' ? 'bg-white animate-pulse' : 'bg-gray-300'}"></span>
+            {mp.status === 'online' ? 'Online' : 'Offline'}
+          </span>
+
+          <button
+            type="button"
+            onclick={() => (miniProfileFriend = null)}
+            aria-label="Tutup profil singkat"
+            class="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 text-white font-black text-sm flex items-center justify-center cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+
+        <p class="mt-2 text-[11px] font-black uppercase tracking-wider text-amber-300">
+          {mp.stats.rankTitle}
+        </p>
+      </div>
+
+      <!-- Avatar & Identitas Singkat -->
+      <div class="px-5 pb-5 -mt-8 space-y-4">
+        <div class="flex items-end justify-between gap-3">
+          <div class="relative shrink-0">
+            <UserAvatar
+              src={mp.avatarUrl}
+              alt={mp.displayName}
+              sizeClass="w-16 h-16"
+              borderClass="border-4 border-white shadow-sm"
+            />
+            <span
+              class="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full border-2 border-white {mp.status === 'online'
+                ? 'bg-[#58cc02]'
+                : 'bg-gray-400'}"
+            ></span>
+          </div>
+
+          <div class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-gray-100 border border-gray-200 text-xs font-black text-gray-700">
+            <TechIcon name={mpLang.defaultFileName} sizeClass="w-4 h-4" />
+            <span>{mpLang.label}</span>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="text-lg font-black text-gray-800 leading-tight">{mp.displayName}</h3>
+          <p class="text-xs font-bold text-gray-400">
+            @{mp.username} • {formatLastSeen(mp.lastActiveAt, mp.status)}
+          </p>
+          <p class="text-xs font-bold text-gray-600 mt-2 leading-relaxed">{mp.bio}</p>
+        </div>
+
+        <!-- Ringkasan Statistik Cepat (Ala ML) -->
+        <div class="grid grid-cols-3 gap-2">
+          <div class="p-2.5 rounded-2xl bg-sky-50 border border-sky-200 text-center">
+            <p class="text-base font-black text-[#1899d6]">{mp.stats.xp}</p>
+            <p class="text-[10px] font-extrabold text-gray-500">EXP</p>
+          </div>
+          <div class="p-2.5 rounded-2xl bg-orange-50 border border-orange-200 text-center">
+            <p class="text-base font-black text-orange-500">{mp.stats.streak}h</p>
+            <p class="text-[10px] font-extrabold text-gray-500">Streak</p>
+          </div>
+          <div class="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-center">
+            <p class="text-base font-black text-[#58a700]">{mp.stats.accuracyPercent}%</p>
+            <p class="text-[10px] font-extrabold text-gray-500">Akurasi</p>
+          </div>
+        </div>
+
+        <!-- Tombol Aksi: Detail Statistik & Pesan Pribadi -->
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <button
+            type="button"
+            onclick={() => selectFriend(mp, 'stats')}
+            class="duo-btn duo-green py-2.5 text-xs gap-1.5"
+          >
+            <span>📊</span>
+            <span>Detail</span>
+          </button>
+          <button
+            type="button"
+            onclick={() => selectFriend(mp, 'chat')}
+            class="duo-btn duo-blue py-2.5 text-xs gap-1.5"
+          >
+            <span>💬</span>
+            <span>Pesan</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+{/if}

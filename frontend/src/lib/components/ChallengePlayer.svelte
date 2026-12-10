@@ -8,8 +8,11 @@
     lesson: ActivePathLesson;
     languageLabel: string;
     hearts: number;
+    energy?: number;
+    exitLabel?: string;
     onAnswerOutcome: (correct: boolean, isWarmupUnit1: boolean) => void;
     onRestoreHearts: () => void;
+    onUseEnergyForHearts?: () => boolean;
     onComplete: (result: { passed: boolean; correctCount: number; totalCount: number; xpEarned: number }) => void;
     onExit: () => void;
   }
@@ -18,8 +21,11 @@
     lesson,
     languageLabel,
     hearts,
+    energy = 0,
+    exitLabel = 'Peta Belajar',
     onAnswerOutcome,
     onRestoreHearts,
+    onUseEnergyForHearts,
     onComplete,
     onExit
   }: Props = $props();
@@ -157,7 +163,11 @@
 
   function handleRetrySession() {
     if (!isWarmupUnit1 && hearts <= 0) {
-      onRestoreHearts();
+      if (energy > 0 && onUseEnergyForHearts) {
+        onUseEnergyForHearts();
+      } else {
+        onRestoreHearts();
+      }
     }
     phase = materialData ? 'material' : 'quiz';
     currentIdx = 0;
@@ -187,7 +197,7 @@
         class="duo-btn duo-outline px-3 py-1.5 text-xs gap-1 bg-white! shrink-0"
       >
         <span>←</span>
-        <span>Peta Belajar</span>
+        <span>{exitLabel}</span>
       </button>
 
       <div class="min-w-0">
@@ -346,7 +356,7 @@
             onclick={handleFinishExit}
             class="duo-btn duo-green w-full py-3.5 text-sm"
           >
-            KEMBALI KE PETA BELAJAR
+            KEMBALI KE {exitLabel.toUpperCase()}
           </button>
         {:else}
           <button
@@ -361,7 +371,7 @@
             onclick={onExit}
             class="duo-btn duo-outline w-full py-3 text-xs bg-white!"
           >
-            Kembali ke Peta Belajar
+            Kembali ke {exitLabel}
           </button>
         {/if}
       </div>
@@ -588,7 +598,9 @@
                 onclick={handleRetrySession}
                 class="duo-btn duo-blue w-full sm:min-w-[190px] px-5 py-2.5 text-xs sm:text-sm"
               >
-                PULIHKAN NYAWA & ULANGI
+                {energy > 0 && onUseEnergyForHearts
+                  ? 'PAKAI 1 BATRE ENERGI & ULANGI'
+                  : 'PULIHKAN NYAWA & ULANGI'}
               </button>
             {:else}
               <button

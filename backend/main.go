@@ -129,6 +129,9 @@ func main() {
 	// 6. Admin Role & Dashboard Diagnostics
 	registerAdminRoutes(mux)
 
+	// 7. Daftar Teman, Status Online/Offline & Pesan Pribadi
+	registerFriendsRoutes(mux)
+
 	server := &http.Server{
 		Addr:         ":" + port,
 		Handler:      mux,

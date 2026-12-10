@@ -49,6 +49,7 @@ export interface UserStats {
   xp: number;
   hearts: number;
   streak: number;
+  energy: number;
 }
 
 export interface WorkspaceNode {

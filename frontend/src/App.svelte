@@ -47,6 +47,14 @@
     type ActivePathLesson,
     type LearningProgressState
   } from './lib/curriculum';
+  import {
+    createEmptyDailyActivityStats,
+    DAILY_BONUS_CHEST_REQUIRED_CLAIMS,
+    DAILY_BONUS_CHEST_REWARD,
+    normalizeDailyActivityStats,
+    type DailyActivityStats,
+    type DailyQuestReward
+  } from './lib/quests';
   import type { ExCodeProject, ExecutionStep, WorkspaceNode } from './lib/types';
 
   const NAV_STORAGE_KEY = 'excode_nav_state_v1';
@@ -55,6 +63,8 @@
   const AI_BLOCKS_STORAGE_KEY = 'excode_ai_blocks_v1';
   const ONBOARDING_STORAGE_PREFIX = 'excode_onboarding_v1:';
   const PROGRESS_STORAGE_PREFIX = 'excode_progress_v1:';
+  const STATS_STORAGE_PREFIX = 'excode_stats_v1:';
+  const DAILY_STORAGE_PREFIX = 'excode_daily_v1:';
   const LAST_ACCOUNT_SCOPE_KEY = 'excode_last_account_scope_v1';
 
   interface NavState {
@@ -195,10 +205,53 @@
     return createEmptyLearningProgress();
   }
 
+  interface StoredGamificationStats {
+    xp: number;
+    hearts: number;
+    streak: number;
+    energy: number;
+    completedLessons: number;
+    correctQuizzes: number;
+  }
+
+  function loadStoredStatsForScope(scope: string): StoredGamificationStats {
+    try {
+      const raw = localStorage.getItem(`${STATS_STORAGE_PREFIX}${scope}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<StoredGamificationStats>;
+        return {
+          xp: typeof parsed.xp === 'number' ? parsed.xp : 120,
+          hearts: typeof parsed.hearts === 'number' ? parsed.hearts : 5,
+          streak: typeof parsed.streak === 'number' ? parsed.streak : 5,
+          energy: typeof parsed.energy === 'number' ? parsed.energy : 5,
+          completedLessons: typeof parsed.completedLessons === 'number' ? parsed.completedLessons : 0,
+          correctQuizzes: typeof parsed.correctQuizzes === 'number' ? parsed.correctQuizzes : 0
+        };
+      }
+    } catch {
+      // Abaikan jika localStorage tidak tersedia
+    }
+    return { xp: 120, hearts: 5, streak: 5, energy: 5, completedLessons: 0, correctQuizzes: 0 };
+  }
+
+  function loadStoredDailyStatsForScope(scope: string): DailyActivityStats {
+    try {
+      const raw = localStorage.getItem(`${DAILY_STORAGE_PREFIX}${scope}`);
+      if (raw) {
+        return normalizeDailyActivityStats(JSON.parse(raw) as Partial<DailyActivityStats>);
+      }
+    } catch {
+      // Abaikan jika localStorage tidak tersedia
+    }
+    return createEmptyDailyActivityStats();
+  }
+
   const initialScope = getLastAccountScope();
   const initialNav = loadNavState();
   const initialOnboarding = loadStoredOnboardingForScope(initialScope);
   const initialProgress = loadStoredProgressForScope(initialScope);
+  const initialStats = loadStoredStatsForScope(initialScope);
+  const initialDailyStats = loadStoredDailyStatsForScope(initialScope);
   const initialProjects = loadStoredProjectsForScope(initialScope);
   const initialActiveProjectId =
     initialNav.activeProjectId && initialProjects.some((p) => p.id === initialNav.activeProjectId && !p.trashed)
@@ -284,13 +337,15 @@
   );
   let activeSampleKey = $state<'js' | 'php' | 'python' | null>('js');
 
-  // Gamifikasi (digunakan di Peta Belajar)
-  let xp = $state(120);
-  let hearts = $state(5);
-  let streak = $state(5);
+  // Gamifikasi (digunakan di Peta Belajar, Misi Harian & Profil)
+  let xp = $state(initialStats.xp);
+  let hearts = $state(initialStats.hearts);
+  let streak = $state(initialStats.streak);
+  let energy = $state(initialStats.energy);
+  let dailyStats = $state<DailyActivityStats>(initialDailyStats);
   let isFinished = $state(false);
-  let completedLessons = $state(0);
-  let correctQuizzes = $state(0);
+  let completedLessons = $state(initialStats.completedLessons);
+  let correctQuizzes = $state(initialStats.correctQuizzes);
   let completedSamples = $state<string[]>([]);
   let chestClaimed = $state(false);
 
@@ -778,6 +833,11 @@
   function handlePathAnswerOutcome(correct: boolean, isWarmupUnit1: boolean) {
     if (correct) {
       correctQuizzes += 1;
+      const norm = normalizeDailyActivityStats(dailyStats);
+      dailyStats = {
+        ...norm,
+        correctQuizzesToday: norm.correctQuizzesToday + 1
+      };
     } else if (!isWarmupUnit1) {
       hearts = Math.max(0, hearts - 1);
     }
@@ -794,6 +854,12 @@
   ) {
     xp += result.xpEarned;
     completedLessons += 1;
+    const norm = normalizeDailyActivityStats(dailyStats);
+    dailyStats = {
+      ...norm,
+      xpEarnedToday: norm.xpEarnedToday + result.xpEarned,
+      lessonsCompletedToday: norm.lessonsCompletedToday + 1
+    };
 
     if (result.passed) {
       if (lesson.nodeId === 'jump-gate') {
@@ -820,6 +886,61 @@
       }
     };
     xp += 25;
+    const norm = normalizeDailyActivityStats(dailyStats);
+    dailyStats = {
+      ...norm,
+      xpEarnedToday: norm.xpEarnedToday + 25
+    };
+    sound.playFanfare();
+  }
+
+  function handleUseEnergyForHearts(): boolean {
+    if (energy <= 0) return false;
+    energy -= 1;
+    hearts += 2;
+    sound.playSuccess();
+    return true;
+  }
+
+  function handleCompleteDailyChallenge(questId: string, passed: boolean) {
+    if (!passed) return;
+    const norm = normalizeDailyActivityStats(dailyStats);
+    if (norm.completedChallengeIds.includes(questId)) return;
+    dailyStats = {
+      ...norm,
+      completedChallengeIds: [...norm.completedChallengeIds, questId]
+    };
+  }
+
+  function applyQuestReward(reward: DailyQuestReward) {
+    if (reward.energy) energy += reward.energy;
+    if (reward.hearts) hearts += reward.hearts;
+    if (reward.xp) xp += reward.xp;
+  }
+
+  function handleClaimQuestReward(questId: string, reward: DailyQuestReward) {
+    const norm = normalizeDailyActivityStats(dailyStats);
+    if (norm.claimedQuestIds.includes(questId)) return;
+    applyQuestReward(reward);
+    dailyStats = {
+      ...norm,
+      xpEarnedToday: norm.xpEarnedToday + (reward.xp ?? 0),
+      claimedQuestIds: [...norm.claimedQuestIds, questId]
+    };
+    sound.playFanfare();
+  }
+
+  function handleClaimDailyBonusChest() {
+    const norm = normalizeDailyActivityStats(dailyStats);
+    if (norm.bonusChestClaimed || norm.claimedQuestIds.length < DAILY_BONUS_CHEST_REQUIRED_CLAIMS) {
+      return;
+    }
+    applyQuestReward(DAILY_BONUS_CHEST_REWARD);
+    dailyStats = {
+      ...norm,
+      xpEarnedToday: norm.xpEarnedToday + (DAILY_BONUS_CHEST_REWARD.xp ?? 0),
+      bonusChestClaimed: true
+    };
     sound.playFanfare();
   }
 
@@ -895,11 +1016,23 @@
 
     if (currentStep < executionTrace.length - 1) {
       currentStep = currentStep + 1;
+      const norm = normalizeDailyActivityStats(dailyStats);
+      dailyStats = {
+        ...norm,
+        codeStepsToday: norm.codeStepsToday + 1
+      };
       sound.playStep();
     } else {
       isFinished = true;
       xp += 20;
       completedLessons += 1;
+      const norm = normalizeDailyActivityStats(dailyStats);
+      dailyStats = {
+        ...norm,
+        xpEarnedToday: norm.xpEarnedToday + 20,
+        lessonsCompletedToday: norm.lessonsCompletedToday + 1,
+        codeStepsToday: norm.codeStepsToday + 1
+      };
       if (activeSampleKey && !completedSamples.includes(activeSampleKey)) {
         completedSamples = [...completedSamples, activeSampleKey];
       }
@@ -1291,10 +1424,19 @@
     const nextAi = loadStoredAiAnalysesForScope(nextScope);
     const nextOnboarding = loadStoredOnboardingForScope(nextScope);
     const nextProgress = loadStoredProgressForScope(nextScope);
+    const nextStats = loadStoredStatsForScope(nextScope);
+    const nextDaily = loadStoredDailyStatsForScope(nextScope);
     projects = nextProjects;
     aiAnalysisByProject = nextAi;
     onboardingProfile = nextOnboarding;
     learningProgress = nextProgress;
+    xp = nextStats.xp;
+    hearts = nextStats.hearts;
+    streak = nextStats.streak;
+    energy = nextStats.energy;
+    completedLessons = nextStats.completedLessons;
+    correctQuizzes = nextStats.correctQuizzes;
+    dailyStats = nextDaily;
     if (nextOnboarding) {
       selectedLanguageId = resolvePreferredLanguageId(nextOnboarding);
       activeTrackLang = nextOnboarding.favoriteLanguage;
@@ -1343,6 +1485,31 @@
           chestClaimedByLang: { ...(lp.chestClaimedByLang ?? {}), ...learningProgress.chestClaimedByLang },
           jumpUnlockedByLang: { ...(lp.jumpUnlockedByLang ?? {}), ...learningProgress.jumpUnlockedByLang }
         };
+      }
+      if (cloud.gamification) {
+        const g = cloud.gamification;
+        if (typeof g.xp === 'number') xp = Math.max(xp, g.xp);
+        if (typeof g.hearts === 'number') hearts = g.hearts;
+        if (typeof g.streak === 'number') streak = Math.max(streak, g.streak);
+        if (typeof g.energy === 'number') energy = g.energy;
+        if (typeof g.completedLessons === 'number') completedLessons = Math.max(completedLessons, g.completedLessons);
+        if (typeof g.correctQuizzes === 'number') correctQuizzes = Math.max(correctQuizzes, g.correctQuizzes);
+        if (g.dailyStats && typeof g.dailyStats === 'object') {
+          const cloudDaily = normalizeDailyActivityStats(g.dailyStats as Partial<DailyActivityStats>);
+          const localDaily = normalizeDailyActivityStats(dailyStats);
+          if (cloudDaily.dateKey === localDaily.dateKey) {
+            dailyStats = {
+              dateKey: localDaily.dateKey,
+              xpEarnedToday: Math.max(localDaily.xpEarnedToday, cloudDaily.xpEarnedToday),
+              lessonsCompletedToday: Math.max(localDaily.lessonsCompletedToday, cloudDaily.lessonsCompletedToday),
+              correctQuizzesToday: Math.max(localDaily.correctQuizzesToday, cloudDaily.correctQuizzesToday),
+              codeStepsToday: Math.max(localDaily.codeStepsToday, cloudDaily.codeStepsToday),
+              completedChallengeIds: Array.from(new Set([...localDaily.completedChallengeIds, ...cloudDaily.completedChallengeIds])),
+              claimedQuestIds: Array.from(new Set([...localDaily.claimedQuestIds, ...cloudDaily.claimedQuestIds])),
+              bonusChestClaimed: localDaily.bonusChestClaimed || cloudDaily.bonusChestClaimed
+            };
+          }
+        }
       }
       if (cloud.projects.length > 0) {
         projects = cloud.projects as ExCodeProject[];
@@ -1421,9 +1588,51 @@
       const snapshotAi = aiAnalysisByProject;
       const snapshotOnboarding = onboardingProfile;
       const snapshotProgress = learningProgress;
+      const snapshotGamification = {
+        xp,
+        hearts,
+        streak,
+        energy,
+        completedLessons,
+        correctQuizzes,
+        dailyStats
+      };
       cloudSyncTimer = setTimeout(() => {
-        void saveAccountWorkspaceToCloud(uid, snapshotProjects, snapshotAi, snapshotOnboarding, snapshotProgress);
+        void saveAccountWorkspaceToCloud(
+          uid,
+          snapshotProjects,
+          snapshotAi,
+          snapshotOnboarding,
+          snapshotProgress,
+          snapshotGamification
+        );
       }, 1200);
+    }
+  });
+
+  $effect(() => {
+    const scope = currentAccountScope;
+    const statsSnapshot: StoredGamificationStats = {
+      xp,
+      hearts,
+      streak,
+      energy,
+      completedLessons,
+      correctQuizzes
+    };
+    try {
+      localStorage.setItem(`${STATS_STORAGE_PREFIX}${scope}`, JSON.stringify(statsSnapshot));
+    } catch {
+      // Abaikan jika melebihi kuota localStorage
+    }
+  });
+
+  $effect(() => {
+    const scope = currentAccountScope;
+    try {
+      localStorage.setItem(`${DAILY_STORAGE_PREFIX}${scope}`, JSON.stringify(dailyStats));
+    } catch {
+      // Abaikan jika melebihi kuota localStorage
     }
   });
 
@@ -1511,6 +1720,7 @@
 {:else if activeView === 'home'}
   <LearnHome
     bind:activeTab={homeTab}
+    accountScope={currentAccountScope}
     {activeRepoLabel}
     {fileName}
     fileBadge={activeLanguage.label}
@@ -1525,6 +1735,8 @@
     {xp}
     {hearts}
     {streak}
+    {energy}
+    {dailyStats}
     {completedLessons}
     {correctQuizzes}
     {projects}
@@ -1532,6 +1744,10 @@
     onChangeTrackLang={(langId) => (activeTrackLang = langId)}
     onAnswerOutcome={handlePathAnswerOutcome}
     onRestoreHearts={() => (hearts = 5)}
+    onUseEnergyForHearts={handleUseEnergyForHearts}
+    onCompleteDailyChallenge={handleCompleteDailyChallenge}
+    onClaimQuestReward={handleClaimQuestReward}
+    onClaimDailyBonusChest={handleClaimDailyBonusChest}
     onCompletePathLesson={handleCompletePathLesson}
     onOpenVisualizer={() => {
       homeTab = 'workspace';

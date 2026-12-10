@@ -9,6 +9,9 @@
   import WorkspaceHub from './WorkspaceHub.svelte';
   import AdminDashboard from './AdminDashboard.svelte';
   import ChallengePlayer from './ChallengePlayer.svelte';
+  import DailyQuestsPanel from './DailyQuestsPanel.svelte';
+  import FriendsPanel from './FriendsPanel.svelte';
+  import QuestChestIcon from './QuestChestIcon.svelte';
   import UserAvatar from './UserAvatar.svelte';
   import TechIcon from './TechIcon.svelte';
   import type { GithubUser, ImportedRepoFile } from '../github';
@@ -17,6 +20,16 @@
   import type { ValidatedLocalFile } from '../fileValidation';
   import { getLanguageById, type LanguageId } from '../languages';
   import type { UserRole } from '../admin';
+  import {
+    buildDailyQuests,
+    DAILY_BONUS_CHEST_REQUIRED_CLAIMS,
+    formatRewardParts,
+    getResetCountdownLabel,
+    normalizeDailyActivityStats,
+    type DailyActivityStats,
+    type DailyQuestReward
+  } from '../quests';
+  import { loadStoredMessages } from '../friends';
   import {
     getCurriculumForLanguage,
     isNodeCompleted,
@@ -33,10 +46,11 @@
     type UserOnboardingProfile
   } from '../onboarding';
 
-  export type HomeTab = 'learn' | 'workspace' | 'repos' | 'leaderboard' | 'quests' | 'profile' | 'admin';
+  export type HomeTab = 'learn' | 'workspace' | 'repos' | 'leaderboard' | 'quests' | 'friends' | 'profile' | 'admin';
 
   interface Props {
     activeTab?: HomeTab;
+    accountScope?: string;
     activeRepoLabel: string;
     fileName: string;
     fileBadge: string;
@@ -51,6 +65,8 @@
     xp: number;
     hearts: number;
     streak: number;
+    energy: number;
+    dailyStats: DailyActivityStats;
     completedLessons: number;
     correctQuizzes: number;
     projects: ExCodeProject[];
@@ -58,6 +74,10 @@
     onChangeTrackLang: (langId: LanguageId) => void;
     onAnswerOutcome: (correct: boolean, isWarmupUnit1: boolean) => void;
     onRestoreHearts: () => void;
+    onUseEnergyForHearts: () => boolean;
+    onCompleteDailyChallenge: (questId: string, passed: boolean) => void;
+    onClaimQuestReward: (questId: string, reward: DailyQuestReward) => void;
+    onClaimDailyBonusChest: () => void;
     onCompletePathLesson: (
       lesson: ActivePathLesson,
       result: { passed: boolean; correctCount: number; totalCount: number; xpEarned: number }
@@ -83,6 +103,7 @@
 
   let {
     activeTab = $bindable<HomeTab>('learn'),
+    accountScope = 'guest',
     activeRepoLabel,
     fileName,
     fileBadge,
@@ -97,6 +118,8 @@
     xp,
     hearts,
     streak,
+    energy,
+    dailyStats,
     completedLessons,
     correctQuizzes,
     projects,
@@ -104,6 +127,10 @@
     onChangeTrackLang,
     onAnswerOutcome,
     onRestoreHearts,
+    onUseEnergyForHearts,
+    onCompleteDailyChallenge,
+    onClaimQuestReward,
+    onClaimDailyBonusChest,
     onCompletePathLesson,
     onOpenVisualizer,
     onOpenProject,
@@ -126,6 +153,29 @@
 
   let isImportRepoView = $state(false);
   let activePathLesson = $state<ActivePathLesson | null>(null);
+  let unreadFriendMessages = $state(0);
+
+  const normalizedDailyStats = $derived(normalizeDailyActivityStats(dailyStats));
+  const dailyQuestsList = $derived(buildDailyQuests(normalizedDailyStats));
+  const claimableQuestsCount = $derived.by(() => {
+    const readyQuests = dailyQuestsList.filter((q) => q.isCompleted && !q.isClaimed).length;
+    const readyChest =
+      !normalizedDailyStats.bonusChestClaimed &&
+      normalizedDailyStats.claimedQuestIds.length >= DAILY_BONUS_CHEST_REQUIRED_CLAIMS
+        ? 1
+        : 0;
+    return readyQuests + readyChest;
+  });
+
+  $effect(() => {
+    const uid = accountScope === 'guest' ? 'guest:me' : accountScope;
+    const threads = loadStoredMessages(accountScope, uid);
+    let unread = 0;
+    for (const [peerId, list] of Object.entries(threads)) {
+      unread += list.filter((m) => m.senderId === peerId && !m.read).length;
+    }
+    unreadFriendMessages = unread;
+  });
 
   function openPathLesson(lesson: ActivePathLesson) {
     activePathLesson = lesson;
@@ -276,17 +326,45 @@
           <img src={iconMedal} alt="" class="w-8 h-8 object-contain shrink-0" />
           <span>Papan Skor</span>
         </button>
+      {/if}
 
-        <button
-          onclick={() => (activeTab = 'quests')}
-          class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'quests'
-            ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
-            : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
-        >
+      <button
+        onclick={() => (activeTab = 'quests')}
+        class="flex items-center justify-between gap-2 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'quests'
+          ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
+          : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
+      >
+        <span class="flex items-center gap-4 min-w-0">
           <img src={iconMountain} alt="" class="w-8 h-8 object-contain shrink-0" />
           <span>Misi</span>
-        </button>
-      {/if}
+        </span>
+        {#if claimableQuestsCount > 0}
+          <span class="px-2 py-0.5 rounded-full bg-[#58cc02] text-white text-[10px] font-black leading-none">
+            {claimableQuestsCount}
+          </span>
+        {/if}
+      </button>
+
+      <button
+        onclick={() => (activeTab = 'friends')}
+        class="flex items-center justify-between gap-2 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'friends'
+          ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
+          : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
+      >
+        <span class="flex items-center gap-4 min-w-0">
+          <span class="w-8 h-8 rounded-xl bg-emerald-100 text-[#58a700] flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a4 4 0 0 0-4-4h-1m-4 6H2v-2a4 4 0 0 1 4-4h7a4 4 0 0 1 4 4v2zm-4-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm7 2a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" />
+            </svg>
+          </span>
+          <span>Teman</span>
+        </span>
+        {#if unreadFriendMessages > 0}
+          <span class="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none">
+            {unreadFriendMessages}
+          </span>
+        {/if}
+      </button>
 
       <button
         onclick={() => (activeTab = 'profile')}
@@ -352,16 +430,20 @@
       <img src={momoImg} alt="ExCode" class="w-8 h-8 object-contain" />
       <span class="font-black text-xl text-[#58cc02]">excode</span>
     </div>
-    <div class="flex items-center gap-4 text-sm font-black">
-      <span class="inline-flex items-center gap-1 text-orange-500">
+    <div class="flex items-center gap-3 text-sm font-black">
+      <span class="inline-flex items-center gap-1 text-orange-500" title="Streak">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2.2c.3 2.5-.8 4.4-2.1 5.9C9.8 9.9 9 11.4 9 13.5a3 3 0 0 0 6 0c0-1.1-.4-2.2-1.1-3.1 2.7 1.1 4.6 3.7 4.6 6.8a6.5 6.5 0 1 1-13 0c0-4.2 3.1-7.8 5.2-10.3 1.1-1.3 2.1-2.8 2.8-4.7z"/></svg>
         {streak}
       </span>
-      <span class="inline-flex items-center gap-1 text-sky-500">
+      <span class="inline-flex items-center gap-1 text-amber-500" title="Batre Energi">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M16 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2zm4 3v4h1a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-1zm-9.5-1.5L7.5 13H10l-.5 3.5 3-4.5H10l.5-3.5z"/></svg>
+        {energy}
+      </span>
+      <span class="inline-flex items-center gap-1 text-sky-500" title="Total EXP">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12l4 6-10 12L2 9l4-6z"/></svg>
         {xp}
       </span>
-      <span class="inline-flex items-center gap-1 text-red-500">
+      <span class="inline-flex items-center gap-1 text-red-500" title="Nyawa">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
         {hearts}
       </span>
@@ -370,15 +452,17 @@
 
   <!-- ================= CENTER MAIN CONTENT ================= -->
   <main class="flex-1 min-w-0 px-4 sm:px-8 py-6 flex justify-center">
-    <div class="w-full {activeTab === 'workspace' ? (isImportRepoView ? 'max-w-[760px]' : 'max-w-5xl') : activeTab === 'admin' ? 'max-w-5xl' : activeTab === 'learn' && activePathLesson ? 'max-w-3xl' : 'max-w-[580px]'}">
+    <div class="w-full {activeTab === 'workspace' ? (isImportRepoView ? 'max-w-[760px]' : 'max-w-5xl') : activeTab === 'admin' || activeTab === 'friends' ? 'max-w-5xl' : activeTab === 'quests' ? 'max-w-2xl' : activeTab === 'learn' && activePathLesson ? 'max-w-3xl' : 'max-w-[580px]'}">
       {#if activeTab === 'learn'}
         {#if activePathLesson}
           <ChallengePlayer
             lesson={activePathLesson}
             languageLabel={curriculum.languageLabel}
             {hearts}
+            {energy}
             {onAnswerOutcome}
             {onRestoreHearts}
+            {onUseEnergyForHearts}
             onComplete={(result) => {
               const finishedLesson = activePathLesson!;
               activePathLesson = null;
@@ -894,62 +978,33 @@
         </div>
         {/if}
       {:else if activeTab === 'quests'}
-        <div class="duo-card p-6 space-y-5">
-          <div class="flex items-center justify-between">
-            <div>
-              <h2 class="text-2xl font-black text-gray-800">Misi Harian</h2>
-              <p class="text-xs font-bold text-gray-400">Selesaikan target belajar hari ini untuk melatih logika kode.</p>
-            </div>
-            <img src={iconMountain} alt="" class="w-10 h-10 object-contain" />
-          </div>
-
-          <div class="space-y-4">
-            <div class="p-4 rounded-2xl border-2 border-gray-200 flex items-center gap-4">
-              <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-500 flex items-center justify-center shrink-0">
-                <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" /></svg>
-              </div>
-              <div class="flex-1">
-                <div class="flex justify-between text-sm font-black mb-1.5">
-                  <span>Dapatkan 150 XP</span>
-                  <span class="text-gray-400">{Math.min(xp, 150)} / 150</span>
-                </div>
-                <div class="w-full h-3.5 bg-gray-200 rounded-full overflow-hidden">
-                  <div class="h-full bg-[#ffc800] rounded-full transition-all" style="width: {Math.min(100, Math.round((xp / 150) * 100))}%"></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="p-4 rounded-2xl border-2 border-gray-200 flex items-center gap-4">
-              <div class="w-10 h-10 rounded-xl bg-emerald-100 text-[#58cc02] flex items-center justify-center shrink-0">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>
-              </div>
-              <div class="flex-1">
-                <div class="flex justify-between text-sm font-black mb-1.5">
-                  <span>Selesaikan 1 Pelajaran Kode</span>
-                  <span class="text-gray-400">{Math.min(completedLessons, 1)} / 1</span>
-                </div>
-                <div class="w-full h-3.5 bg-gray-200 rounded-full overflow-hidden">
-                  <div class="h-full bg-[#58cc02] rounded-full transition-all" style="width: {Math.min(100, completedLessons * 100)}%"></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="p-4 rounded-2xl border-2 border-gray-200 flex items-center gap-4">
-              <div class="w-10 h-10 rounded-xl bg-sky-100 text-[#1cb0f6] flex items-center justify-center shrink-0">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 7v5l3 2"/></svg>
-              </div>
-              <div class="flex-1">
-                <div class="flex justify-between text-sm font-black mb-1.5">
-                  <span>Jawab 3 Kuis Tebak Variabel</span>
-                  <span class="text-gray-400">{Math.min(correctQuizzes, 3)} / 3</span>
-                </div>
-                <div class="w-full h-3.5 bg-gray-200 rounded-full overflow-hidden">
-                  <div class="h-full bg-[#1cb0f6] rounded-full transition-all" style="width: {Math.min(100, Math.round((correctQuizzes / 3) * 100))}%"></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <DailyQuestsPanel
+          {xp}
+          {hearts}
+          {energy}
+          dailyStats={normalizedDailyStats}
+          {onAnswerOutcome}
+          {onRestoreHearts}
+          {onUseEnergyForHearts}
+          {onCompleteDailyChallenge}
+          {onClaimQuestReward}
+          onClaimBonusChest={onClaimDailyBonusChest}
+          onNavigateTab={(tab) => (activeTab = tab)}
+        />
+      {:else if activeTab === 'friends'}
+        <FriendsPanel
+          {accountScope}
+          currentUserName={primaryAccount ? primaryAccount.name : 'Pembelajar ExCode'}
+          currentUserAvatar={primaryAccount?.avatar || ''}
+          myXp={xp}
+          myStreak={streak}
+          myEnergy={energy}
+          myHearts={hearts}
+          myCompletedLessons={completedLessons}
+          myCorrectQuizzes={correctQuizzes}
+          myFavoriteLang={activeTrackLang}
+          onUnreadCountChange={(count) => (unreadFriendMessages = count)}
+        />
       {:else if activeTab === 'profile'}
         <div class="duo-card p-6 space-y-5">
           <div class="flex flex-wrap items-center justify-between gap-4">
@@ -1041,7 +1096,7 @@
           </div>
 
           {#if isLoggedIn}
-          <div class="grid grid-cols-3 gap-3">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center">
               <p class="text-xl font-black text-orange-500 flex items-center justify-center gap-1.5">
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2.2c.3 2.5-.8 4.4-2.1 5.9C9.8 9.9 9 11.4 9 13.5a3 3 0 0 0 6 0c0-1.1-.4-2.2-1.1-3.1 2.7 1.1 4.6 3.7 4.6 6.8a6.5 6.5 0 1 1-13 0c0-4.2 3.1-7.8 5.2-10.3 1.1-1.3 2.1-2.8 2.8-4.7z"/></svg>
@@ -1050,11 +1105,18 @@
               <p class="text-xs font-bold text-gray-400 mt-0.5">Streak</p>
             </div>
             <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center">
+              <p class="text-xl font-black text-amber-500 flex items-center justify-center gap-1.5">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M16 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2zm4 3v4h1a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-1zm-9.5-1.5L7.5 13H10l-.5 3.5 3-4.5H10l.5-3.5z"/></svg>
+                {energy}
+              </p>
+              <p class="text-xs font-bold text-gray-400 mt-0.5">Batre Energi</p>
+            </div>
+            <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center">
               <p class="text-xl font-black text-sky-500 flex items-center justify-center gap-1.5">
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12l4 6-10 12L2 9l4-6z"/></svg>
                 {xp}
               </p>
-              <p class="text-xs font-bold text-gray-400 mt-0.5">Total XP</p>
+              <p class="text-xs font-bold text-gray-400 mt-0.5">Total EXP</p>
             </div>
             <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center">
               <p class="text-xl font-black text-red-500 flex items-center justify-center gap-1.5">
@@ -1142,17 +1204,19 @@
   </main>
 
   <!-- ================= RIGHT SIDEBAR (STATS, GITHUB CARD, DAILY QUESTS) ================= -->
-  {#if activeTab !== 'workspace' && activeTab !== 'admin'}
+  {#if activeTab !== 'workspace' && activeTab !== 'admin' && activeTab !== 'friends'}
   <aside class="hidden lg:flex lg:w-96 shrink-0 flex-col gap-5 py-6 pr-6">
-    <!-- Top Gamification Stats Row (hanya tampil saat sudah login) -->
-    {#if isLoggedIn}
-    <div class="flex items-center justify-end gap-5 px-2 py-1">
-
+    <!-- Top Gamification Stats Row -->
+    <div class="flex items-center justify-end gap-4 px-2 py-1">
       <div class="flex items-center gap-1.5 font-black text-sm text-orange-500" title="Streak">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2.2c.3 2.5-.8 4.4-2.1 5.9C9.8 9.9 9 11.4 9 13.5a3 3 0 0 0 6 0c0-1.1-.4-2.2-1.1-3.1 2.7 1.1 4.6 3.7 4.6 6.8a6.5 6.5 0 1 1-13 0c0-4.2 3.1-7.8 5.2-10.3 1.1-1.3 2.1-2.8 2.8-4.7z"/></svg>
         <span>{streak}</span>
       </div>
-      <div class="flex items-center gap-1.5 font-black text-sm text-sky-500" title="Total XP">
+      <div class="flex items-center gap-1.5 font-black text-sm text-amber-500" title="Batre Energi">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M16 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2zm4 3v4h1a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-1zm-9.5-1.5L7.5 13H10l-.5 3.5 3-4.5H10l.5-3.5z"/></svg>
+        <span>{energy}</span>
+      </div>
+      <div class="flex items-center gap-1.5 font-black text-sm text-sky-500" title="Total EXP">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12l4 6-10 12L2 9l4-6z"/></svg>
         <span>{xp}</span>
       </div>
@@ -1161,7 +1225,6 @@
         <span>{hearts}</span>
       </div>
     </div>
-    {/if}
 
     <!-- Card 1: Hubungkan GitHub (menampilkan avatar GitHub khusus integrasi GitHub) -->
     <div class="duo-card p-5">
@@ -1193,73 +1256,86 @@
       </button>
     </div>
 
-    <!-- Card 2: Misi Harian (hanya tampil saat sudah login) -->
-    {#if isLoggedIn}
-    <div class="duo-card p-5">
+    <!-- Card 2: Misi Harian (Gaya Duolingo sesuai gambar referensi) -->
+    <div class="bg-[#131f24] border-2 border-[#253740] border-b-4 rounded-2xl p-5 text-white">
       <div class="flex items-center justify-between mb-4">
-        <h3 class="font-black text-base text-gray-800">Misi Harian</h3>
-        <button
-          onclick={() => (activeTab = 'quests')}
-          class="text-xs font-black text-[#1cb0f6] hover:underline uppercase cursor-pointer"
-        >
-          Lihat Semua
-        </button>
+        <span class="text-xs font-black tracking-wider uppercase text-[#8ba1ac]">MISI HARIAN</span>
+        <div class="flex items-center gap-3">
+          <span class="inline-flex items-center gap-1 text-xs font-black text-[#8ba1ac]">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9" />
+              <path stroke-linecap="round" d="M12 7v5l3 2" />
+            </svg>
+            {getResetCountdownLabel()}
+          </span>
+          <button
+            onclick={() => (activeTab = 'quests')}
+            class="text-[11px] font-black text-[#1cb0f6] hover:underline uppercase cursor-pointer"
+          >
+            Semua
+          </button>
+        </div>
       </div>
 
       <div class="space-y-4">
-        <!-- Quest 1 -->
-        <div class="flex items-center gap-3">
-          <div class="w-8 h-8 rounded-lg bg-amber-100 text-amber-500 flex items-center justify-center shrink-0">
-            <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" /></svg>
-          </div>
-          <div class="flex-1 min-w-0">
-            <p class="text-xs font-black text-gray-700 mb-1.5">Dapatkan 150 XP</p>
-            <div class="relative w-full h-4 bg-gray-200 rounded-full overflow-hidden">
-              <div class="h-full bg-[#ffc800] rounded-full transition-all" style="width: {Math.min(100, Math.round((xp / 150) * 100))}%"></div>
-              <span class="absolute inset-0 flex items-center justify-center text-[10px] font-black text-gray-600">
-                {Math.min(xp, 150)} / 150
-              </span>
+        {#each dailyQuestsList.slice(0, 3) as quest, idx}
+          {@const pct = Math.min(100, Math.round((quest.progress / quest.target) * 100))}
+          {@const variant = idx === 0 ? 'blue' : idx === 1 ? 'purple' : 'red'}
+          {@const readyToClaim = quest.isCompleted && !quest.isClaimed}
+          <button
+            type="button"
+            onclick={() => {
+              if (readyToClaim) {
+                onClaimQuestReward(quest.id, quest.reward);
+              } else {
+                activeTab = 'quests';
+              }
+            }}
+            class="w-full text-left flex items-center justify-between gap-3 group cursor-pointer bg-transparent border-0 p-0"
+          >
+            <div class="flex-1 min-w-0 space-y-1.5">
+              <div class="flex items-center justify-between gap-1.5">
+                <p class="text-sm font-black text-white truncate group-hover:text-[#56c8ff] transition-colors">
+                  {quest.title}
+                </p>
+                <span class="text-[10px] font-black text-[#ffd900] shrink-0">
+                  {formatRewardParts(quest.reward)[0]}
+                </span>
+              </div>
+              <div class="relative w-full h-5 bg-[#37464f] rounded-full overflow-hidden">
+                <div
+                  class="h-full {quest.isCompleted
+                    ? 'bg-[#58cc02]'
+                    : variant === 'purple'
+                      ? 'bg-[#a855f7]'
+                      : variant === 'red'
+                        ? 'bg-[#ff4b4b]'
+                        : 'bg-[#1cb0f6]'} rounded-full transition-all"
+                  style="width: {pct}%"
+                ></div>
+                <span class="absolute inset-0 flex items-center justify-center text-[11px] font-black text-[#dce6eb]">
+                  {quest.isClaimed ? 'Diklaim ✓' : readyToClaim ? 'Klaim!' : `${quest.progress} / ${quest.target}`}
+                </span>
+              </div>
             </div>
-          </div>
-          <img src={iconMedal} alt="" class="w-6 h-6 object-contain shrink-0" />
-        </div>
-
-        <!-- Quest 2 -->
-        <div class="flex items-center gap-3">
-          <div class="w-8 h-8 rounded-lg bg-emerald-100 text-[#58cc02] flex items-center justify-center shrink-0">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>
-          </div>
-          <div class="flex-1 min-w-0">
-            <p class="text-xs font-black text-gray-700 mb-1.5">Selesaikan 1 pelajaran</p>
-            <div class="relative w-full h-4 bg-gray-200 rounded-full overflow-hidden">
-              <div class="h-full bg-[#58cc02] rounded-full transition-all" style="width: {Math.min(100, completedLessons * 100)}%"></div>
-              <span class="absolute inset-0 flex items-center justify-center text-[10px] font-black text-gray-600">
-                {Math.min(completedLessons, 1)} / 1
-              </span>
-            </div>
-          </div>
-          <img src={iconMountain} alt="" class="w-6 h-6 object-contain shrink-0" />
-        </div>
-
-        <!-- Quest 3 -->
-        <div class="flex items-center gap-3">
-          <div class="w-8 h-8 rounded-lg bg-sky-100 text-[#1cb0f6] flex items-center justify-center shrink-0">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 7v5l3 2"/></svg>
-          </div>
-          <div class="flex-1 min-w-0">
-            <p class="text-xs font-black text-gray-700 mb-1.5">Jawab 3 kuis benar</p>
-            <div class="relative w-full h-4 bg-gray-200 rounded-full overflow-hidden">
-              <div class="h-full bg-[#1cb0f6] rounded-full transition-all" style="width: {Math.min(100, Math.round((correctQuizzes / 3) * 100))}%"></div>
-              <span class="absolute inset-0 flex items-center justify-center text-[10px] font-black text-gray-600">
-                {Math.min(correctQuizzes, 3)} / 3
-              </span>
-            </div>
-          </div>
-          <img src={iconChecklist} alt="" class="w-6 h-6 object-contain shrink-0" />
-        </div>
+            <QuestChestIcon
+              {variant}
+              isOpen={quest.isClaimed}
+              isReady={readyToClaim}
+              sizeClass="w-12 h-11"
+            />
+          </button>
+        {/each}
       </div>
+
+      <button
+        type="button"
+        onclick={() => (activeTab = 'quests')}
+        class="w-full mt-4 py-2 rounded-xl bg-[#1f323b] hover:bg-[#2a424d] border border-[#37464f] text-xs font-black uppercase tracking-wide text-[#56c8ff] transition-colors cursor-pointer"
+      >
+        {claimableQuestsCount > 0 ? `Klaim ${claimableQuestsCount} Hadiah Misi!` : 'Buka Menu Misi Harian'}
+      </button>
     </div>
-    {/if}
   </aside>
   {/if}
 
@@ -1273,9 +1349,31 @@
       <img src={iconChecklist} alt="" class="w-6 h-6 object-contain" />
       <span>Bedah</span>
     </button>
-    <button onclick={() => (activeTab = 'quests')} class="flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'quests' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
+    <button onclick={() => (activeTab = 'quests')} class="relative flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'quests' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
       <img src={iconMountain} alt="" class="w-6 h-6 object-contain" />
       <span>Misi</span>
+      {#if claimableQuestsCount > 0}
+        <span class="absolute -top-0.5 right-0 px-1 rounded-full bg-[#58cc02] text-white text-[9px] font-black leading-tight">
+          {claimableQuestsCount}
+        </span>
+      {/if}
+    </button>
+    <button onclick={() => (activeTab = 'friends')} class="relative flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'friends' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
+      <span class="w-6 h-6 rounded-lg bg-emerald-50 text-[#58a700] flex items-center justify-center">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a4 4 0 0 0-4-4h-1m-4 6H2v-2a4 4 0 0 1 4-4h7a4 4 0 0 1 4 4v2zm-4-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8z" />
+        </svg>
+      </span>
+      <span>Teman</span>
+      {#if unreadFriendMessages > 0}
+        <span class="absolute -top-0.5 right-0 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black leading-tight">
+          {unreadFriendMessages}
+        </span>
+      {/if}
+    </button>
+    <button onclick={() => (activeTab = 'profile')} class="flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'profile' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
+      <img src={iconProfile} alt="" class="w-6 h-6 object-contain" />
+      <span>Profil</span>
     </button>
   </nav>
 </div>

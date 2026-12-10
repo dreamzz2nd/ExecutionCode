@@ -219,6 +219,10 @@ export interface CloudUserRecord {
   displayName: string;
   email?: string;
   avatarUrl?: string;
+  provider?: 'google' | 'github';
+  githubLogin?: string;
+  role?: 'admin' | 'user';
+  active?: boolean;
   status: 'online' | 'offline';
   lastActiveAt: number;
   bio: string;
@@ -301,6 +305,37 @@ export async function listCloudRegisteredUsers(excludeUserId: string): Promise<C
     return out;
   } catch {
     return null;
+  }
+}
+
+export async function listAllCloudUsers(): Promise<CloudUserRecord[] | null> {
+  try {
+    const q = query(collection(db, 'excode_users'), limit(200));
+    const snap = await getDocs(q);
+    const out: CloudUserRecord[] = [];
+    snap.forEach((docSnap) => {
+      const data = docSnap.data() as CloudUserRecord;
+      if (data && data.id) {
+        out.push(data);
+      }
+    });
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export async function updateCloudUserAdminFields(
+  userId: string,
+  fields: { role?: 'admin' | 'user'; active?: boolean }
+): Promise<boolean> {
+  if (!userId) return false;
+  try {
+    const ref = doc(db, 'excode_users', userId);
+    await setDoc(ref, fields, { merge: true });
+    return true;
+  } catch {
+    return false;
   }
 }
 

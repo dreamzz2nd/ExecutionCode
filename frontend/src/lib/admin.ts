@@ -1,3 +1,5 @@
+import { listAllCloudUsers, updateCloudUserAdminFields } from './firebase';
+
 export type UserRole = 'admin' | 'user';
 
 export interface AdminRoleStatus {
@@ -72,44 +74,8 @@ export interface AdminAuditEntry {
 
 const ADMIN_USERS_KEY = 'excode_admin_users_v1';
 const ADMIN_AUDIT_KEY = 'excode_admin_audit_v1';
-
-const DEFAULT_MANAGED_USERS: AdminUserEntry[] = [
-  {
-    id: 'usr-admin-1',
-    name: 'Rizky Ibrahim',
-    email: 'ibrahimrizky696@gmail.com',
-    githubLogin: 'dreamzz2nd',
-    provider: 'google',
-    role: 'admin',
-    xp: 480,
-    streak: 5,
-    active: true,
-    lastActive: Date.now() - 1000 * 60 * 5
-  },
-  {
-    id: 'usr-2',
-    name: 'Raka Pratama',
-    email: 'raka.pratama@gmail.com',
-    provider: 'google',
-    role: 'user',
-    xp: 340,
-    streak: 4,
-    active: true,
-    lastActive: Date.now() - 1000 * 60 * 42
-  },
-  {
-    id: 'usr-3',
-    name: 'Sinta Wijaya',
-    email: 'sinta.wijaya@gmail.com',
-    githubLogin: 'sintaw',
-    provider: 'github',
-    role: 'user',
-    xp: 220,
-    streak: 3,
-    active: true,
-    lastActive: Date.now() - 1000 * 60 * 130
-  }
-];
+const SHARED_USERS_KEY = 'excode_shared_users_v1';
+const LEGACY_DUMMY_USER_IDS = new Set(['usr-admin-1', 'usr-2', 'usr-3']);
 
 export async function fetchAdminRoleStatus(
   email?: string | null,
@@ -153,12 +119,14 @@ export function loadManagedUsers(): AdminUserEntry[] {
     const raw = localStorage.getItem(ADMIN_USERS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as AdminUserEntry[];
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed)) {
+        return parsed.filter((u) => u && u.id && !LEGACY_DUMMY_USER_IDS.has(u.id));
+      }
     }
   } catch {
     // ignore storage errors
   }
-  return DEFAULT_MANAGED_USERS;
+  return [];
 }
 
 export function saveManagedUsers(users: AdminUserEntry[]): void {
@@ -167,6 +135,205 @@ export function saveManagedUsers(users: AdminUserEntry[]): void {
   } catch {
     // ignore storage errors
   }
+}
+
+interface BackendAdminUserDTO {
+  id: string;
+  name: string;
+  email: string;
+  github_login?: string;
+  provider: 'google' | 'github';
+  role: UserRole;
+  xp: number;
+  streak: number;
+  active: boolean;
+  last_active: number;
+}
+
+export async function fetchRealManagedUsers(params: {
+  adminEmail?: string | null;
+  adminGithubLogin?: string | null;
+  adminEmailsList?: string[];
+  adminGithubList?: string[];
+  currentUser?: {
+    id: string;
+    name: string;
+    email: string;
+    githubLogin?: string;
+    provider: 'google' | 'github';
+    xp: number;
+    streak: number;
+  };
+}): Promise<AdminUserEntry[]> {
+  const adminEmailSet = new Set((params.adminEmailsList || []).map((e) => e.trim().toLowerCase()).filter(Boolean));
+  const adminGhSet = new Set((params.adminGithubList || []).map((g) => g.trim().toLowerCase()).filter(Boolean));
+
+  const isKnownAdmin = (email?: string, ghLogin?: string): boolean => {
+    if (email && adminEmailSet.has(email.trim().toLowerCase())) return true;
+    if (ghLogin && adminGhSet.has(ghLogin.trim().toLowerCase())) return true;
+    return false;
+  };
+
+  const headers: Record<string, string> = {};
+  if (params.adminEmail) headers['X-Admin-Email'] = params.adminEmail;
+  if (params.adminGithubLogin) headers['X-Admin-Github'] = params.adminGithubLogin;
+
+  const backendPromise = fetch('/api/admin/users', { credentials: 'include', headers })
+    .then(async (res) => {
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !Array.isArray(json.data)) return [] as BackendAdminUserDTO[];
+      return json.data as BackendAdminUserDTO[];
+    })
+    .catch(() => [] as BackendAdminUserDTO[]);
+
+  const cloudPromise = listAllCloudUsers().catch(() => null);
+
+  const [backendUsers, cloudUsers] = await Promise.all([backendPromise, cloudPromise]);
+
+  const merged = new Map<string, AdminUserEntry>();
+  const cachedById = new Map<string, AdminUserEntry>();
+  for (const c of loadManagedUsers()) {
+    cachedById.set(c.id, c);
+  }
+
+  const upsert = (entry: AdminUserEntry) => {
+    const prev = merged.get(entry.id) || cachedById.get(entry.id);
+    merged.set(entry.id, {
+      ...prev,
+      ...entry,
+      email: entry.email || prev?.email || '',
+      githubLogin: entry.githubLogin || prev?.githubLogin,
+      xp: Math.max(entry.xp || 0, prev?.xp || 0),
+      streak: Math.max(entry.streak || 0, prev?.streak || 0),
+      lastActive: Math.max(entry.lastActive || 0, prev?.lastActive || 0)
+    });
+  };
+
+  // 1. Local shared users on this browser
+  try {
+    const raw = localStorage.getItem(SHARED_USERS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, any>;
+      for (const u of Object.values(parsed || {})) {
+        if (!u || !u.id) continue;
+        const isGh = String(u.id).startsWith('gh:');
+        const ghLogin = isGh ? String(u.id).slice(3) : undefined;
+        upsert({
+          id: String(u.id),
+          name: String(u.displayName || u.username || u.email || u.id),
+          email: String(u.email || ''),
+          githubLogin: ghLogin,
+          provider: isGh ? 'github' : 'google',
+          role: isKnownAdmin(u.email, ghLogin) ? 'admin' : 'user',
+          xp: Number(u.stats?.xp || 0),
+          streak: Number(u.stats?.streak || 0),
+          active: true,
+          lastActive: Number(u.lastActiveAt || Date.now())
+        });
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  // 2. Backend live users
+  for (const bu of backendUsers) {
+    upsert({
+      id: bu.id,
+      name: bu.name || bu.email || bu.id,
+      email: bu.email || '',
+      githubLogin: bu.github_login,
+      provider: bu.provider === 'github' ? 'github' : 'google',
+      role: bu.role || (isKnownAdmin(bu.email, bu.github_login) ? 'admin' : 'user'),
+      xp: bu.xp || 0,
+      streak: bu.streak || 0,
+      active: bu.active !== false,
+      lastActive: bu.last_active || Date.now()
+    });
+  }
+
+  // 3. Firestore cloud users (authoritative for persisted role/active/stats)
+  if (cloudUsers) {
+    for (const cu of cloudUsers) {
+      const isGh = cu.provider === 'github' || cu.id.startsWith('gh:');
+      const ghLogin = cu.githubLogin || (cu.id.startsWith('gh:') ? cu.id.slice(3) : undefined);
+      const resolvedRole: UserRole =
+        cu.role === 'admin' || cu.role === 'user'
+          ? cu.role
+          : isKnownAdmin(cu.email, ghLogin)
+            ? 'admin'
+            : 'user';
+      upsert({
+        id: cu.id,
+        name: cu.displayName || cu.username || cu.email || cu.id,
+        email: cu.email || '',
+        githubLogin: ghLogin,
+        provider: isGh ? 'github' : 'google',
+        role: resolvedRole,
+        xp: Number(cu.stats?.xp || 0),
+        streak: Number(cu.stats?.streak || 0),
+        active: cu.active !== false,
+        lastActive: Number(cu.lastActiveAt || Date.now())
+      });
+    }
+  }
+
+  // 4. Ensure current logged-in user is included
+  if (params.currentUser && params.currentUser.id && params.currentUser.id !== 'guest') {
+    const cu = params.currentUser;
+    const existing = merged.get(cu.id);
+    upsert({
+      id: cu.id,
+      name: cu.name || cu.email || cu.id,
+      email: cu.email || '',
+      githubLogin: cu.githubLogin,
+      provider: cu.provider,
+      role: existing?.role || (isKnownAdmin(cu.email, cu.githubLogin) ? 'admin' : 'user'),
+      xp: cu.xp,
+      streak: cu.streak,
+      active: existing?.active ?? true,
+      lastActive: Date.now()
+    });
+  }
+
+  const list = Array.from(merged.values()).sort((a, b) => {
+    if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
+    return b.lastActive - a.lastActive;
+  });
+
+  saveManagedUsers(list);
+  return list;
+}
+
+export async function persistManagedUserUpdate(params: {
+  adminEmail?: string | null;
+  adminGithubLogin?: string | null;
+  target: AdminUserEntry;
+  role?: UserRole;
+  active?: boolean;
+}): Promise<void> {
+  const fields: { role?: UserRole; active?: boolean } = {};
+  if (params.role) fields.role = params.role;
+  if (typeof params.active === 'boolean') fields.active = params.active;
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (params.adminEmail) headers['X-Admin-Email'] = params.adminEmail;
+  if (params.adminGithubLogin) headers['X-Admin-Github'] = params.adminGithubLogin;
+
+  await Promise.allSettled([
+    updateCloudUserAdminFields(params.target.id, fields),
+    fetch('/api/admin/users/update', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify({
+        id: params.target.id,
+        email: params.target.email,
+        github_login: params.target.githubLogin || '',
+        ...fields
+      })
+    })
+  ]);
 }
 
 export function loadAdminAuditLogs(): AdminAuditEntry[] {

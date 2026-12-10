@@ -1282,9 +1282,11 @@
                     </span>
                   {/if}
                 </div>
-                <p class="text-xs font-bold text-gray-500">
-                  {primaryAccount ? `${primaryAccount.subLabel} • ` : ''}File aktif: {fileName} ({fileBadge})
-                </p>
+                {#if primaryAccount?.subLabel}
+                  <p class="text-xs font-bold text-gray-500">
+                    {primaryAccount.subLabel}
+                  </p>
+                {/if}
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-2">
@@ -1319,7 +1321,7 @@
                   {githubUser ? 'Kelola GitHub' : 'Hubungkan GitHub'}
                 </button>
                 {#if onLogout}
-                  <button onclick={onLogout} class="duo-btn duo-outline px-3 py-2 text-xs text-red-600 border-red-200">
+                  <button type="button" onclick={onLogout} class="duo-btn duo-outline px-3 py-2 text-xs text-red-600 border-red-200">
                     Logout
                   </button>
                 {/if}
@@ -1536,9 +1538,13 @@
         {#if userRole === 'admin'}
           <AdminDashboard
             {projects}
+            currentUserId={appUser?.uid || (githubUser ? `gh:${githubUser.login}` : '')}
             currentUserName={primaryAccount?.name || 'Admin'}
             currentUserEmail={appUser?.email || ''}
             currentGithubLogin={githubUser?.login || ''}
+            currentUserProvider={appUser?.provider === 'github' ? 'github' : appUser?.provider === 'google' ? 'google' : githubUser ? 'github' : 'google'}
+            currentUserXp={xp}
+            currentUserStreak={streak}
             {supportedLanguageCount}
           />
         {:else}

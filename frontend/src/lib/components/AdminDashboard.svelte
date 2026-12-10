@@ -2,9 +2,11 @@
   import { onMount } from 'svelte';
   import {
     fetchAdminOverview,
+    fetchRealManagedUsers,
     loadAdminAuditLogs,
     loadClientAiMetricEvents,
     loadManagedUsers,
+    persistManagedUserUpdate,
     saveAdminAuditLogs,
     saveManagedUsers,
     type AdminAuditEntry,
@@ -18,22 +20,31 @@
 
   interface Props {
     projects: ExCodeProject[];
+    currentUserId?: string;
     currentUserName: string;
     currentUserEmail: string;
     currentGithubLogin: string;
+    currentUserProvider?: 'google' | 'github';
+    currentUserXp?: number;
+    currentUserStreak?: number;
     supportedLanguageCount: number;
   }
 
   let {
     projects,
+    currentUserId = '',
     currentUserName,
     currentUserEmail,
     currentGithubLogin,
+    currentUserProvider = 'google',
+    currentUserXp = 0,
+    currentUserStreak = 0,
     supportedLanguageCount
   }: Props = $props();
 
   let overview = $state<AdminOverview | null>(null);
   let isLoadingOverview = $state(false);
+  let isLoadingUsers = $state(false);
   let overviewError = $state('');
 
   let users = $state<AdminUserEntry[]>(loadManagedUsers());
@@ -153,14 +164,39 @@
 
   async function refreshOverview() {
     isLoadingOverview = true;
+    isLoadingUsers = true;
     overviewError = '';
     clientEvents = loadClientAiMetricEvents();
+    let loadedOverview: AdminOverview | null = overview;
     try {
-      overview = await fetchAdminOverview(currentUserEmail, currentGithubLogin);
+      loadedOverview = await fetchAdminOverview(currentUserEmail, currentGithubLogin);
+      overview = loadedOverview;
     } catch (err) {
       overviewError = err instanceof Error ? err.message : 'Gagal memuat status backend admin.';
     } finally {
       isLoadingOverview = false;
+    }
+
+    try {
+      users = await fetchRealManagedUsers({
+        adminEmail: currentUserEmail,
+        adminGithubLogin: currentGithubLogin,
+        adminEmailsList: loadedOverview?.admin_emails || [],
+        adminGithubList: loadedOverview?.admin_github_logins || [],
+        currentUser: currentUserId
+          ? {
+              id: currentUserId,
+              name: currentUserName,
+              email: currentUserEmail,
+              githubLogin: currentGithubLogin || undefined,
+              provider: currentUserProvider,
+              xp: currentUserXp,
+              streak: currentUserStreak
+            }
+          : undefined
+      });
+    } finally {
+      isLoadingUsers = false;
     }
   }
 
@@ -182,6 +218,12 @@
     const nextRole: UserRole = target.role === 'admin' ? 'user' : 'admin';
     users = users.map((u) => (u.id === userId ? { ...u, role: nextRole } : u));
     saveManagedUsers(users);
+    void persistManagedUserUpdate({
+      adminEmail: currentUserEmail,
+      adminGithubLogin: currentGithubLogin,
+      target,
+      role: nextRole
+    });
     recordAudit(
       'Ubah Role Pengguna',
       `Role ${target.name} (${target.email || target.githubLogin || target.id}) diubah menjadi ${nextRole.toUpperCase()}.`
@@ -194,6 +236,12 @@
     const nextActive = !target.active;
     users = users.map((u) => (u.id === userId ? { ...u, active: nextActive } : u));
     saveManagedUsers(users);
+    void persistManagedUserUpdate({
+      adminEmail: currentUserEmail,
+      adminGithubLogin: currentGithubLogin,
+      target,
+      active: nextActive
+    });
     recordAudit(
       nextActive ? 'Aktifkan Pengguna' : 'Nonaktifkan Pengguna',
       `Akun ${target.name} kini berstatus ${nextActive ? 'Aktif' : 'Nonaktif'}.`
@@ -483,7 +531,20 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-gray-100 text-xs font-bold text-gray-700">
-          {#each filteredUsers as user (user.id)}
+          {#if isLoadingUsers && filteredUsers.length === 0}
+            <tr>
+              <td colspan="6" class="py-6 text-center text-xs font-bold text-gray-400">
+                Memuat data pengguna asli dari server & cloud...
+              </td>
+            </tr>
+          {:else if filteredUsers.length === 0}
+            <tr>
+              <td colspan="6" class="py-6 text-center text-xs font-bold text-gray-400">
+                Belum ada data pengguna yang cocok dengan filter.
+              </td>
+            </tr>
+          {:else}
+            {#each filteredUsers as user (user.id)}
             <tr class="hover:bg-gray-50/70">
               <td class="py-3 pr-3">
                 <div class="font-black text-gray-800">{user.name}</div>
@@ -535,6 +596,7 @@
               </td>
             </tr>
           {/each}
+          {/if}
         </tbody>
       </table>
     </div>

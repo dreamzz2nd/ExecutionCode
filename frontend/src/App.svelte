@@ -358,9 +358,45 @@
   let completedSamples = $state<string[]>([]);
   let chestClaimed = $state(false);
 
+  const CACHED_APP_USER_KEY = 'excode_cached_app_user_v1';
+
+  function loadCachedAppUser(): AppAuthUser | null {
+    try {
+      const raw = localStorage.getItem(CACHED_APP_USER_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as AppAuthUser;
+      return parsed && typeof parsed.uid === 'string' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveCachedAppUser(user: AppAuthUser | null): void {
+    try {
+      if (!user) {
+        localStorage.removeItem(CACHED_APP_USER_KEY);
+      } else {
+        localStorage.setItem(CACHED_APP_USER_KEY, JSON.stringify(user));
+      }
+    } catch {
+      // abaikan
+    }
+  }
+
+  function loadCachedGithubUser(): GithubUser | null {
+    try {
+      const raw = localStorage.getItem('excode_gh_user');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as GithubUser;
+      return parsed && typeof parsed.login === 'string' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
   // Auth (Firebase Google/GitHub + Backend GitHub Session)
-  let appUser: AppAuthUser | null = $state(null);
-  let githubUser: GithubUser | null = $state(null);
+  let appUser: AppAuthUser | null = $state(loadCachedAppUser());
+  let githubUser: GithubUser | null = $state(loadCachedGithubUser());
   let githubAuthError = $state('');
   let userRole = $state<UserRole>('user');
   let landingAuthLoading: 'google' | 'github' | null = $state(null);
@@ -1365,15 +1401,29 @@
   }
 
   async function handleLogoutAll() {
-    if (currentAccountScope !== 'guest') {
-      await markUserOffline(currentAccountScope, Boolean(appUser?.uid));
-    }
-    await logoutAllAuth();
+    const scopeToMarkOffline = currentAccountScope;
+    const hasFirebaseAuth = Boolean(appUser?.uid);
+
+    // Bersihkan state & cache lokal langsung agar UI tidak tertahan jika Firestore/backend lambat atau offline
+    saveCachedAppUser(null);
     appUser = null;
     githubUser = null;
     githubAuthError = '';
     canCancelOnboarding = false;
+    homeTab = 'learn';
     activeView = 'landing';
+
+    if (scopeToMarkOffline !== 'guest') {
+      void Promise.race([
+        markUserOffline(scopeToMarkOffline, hasFirebaseAuth),
+        new Promise<void>((resolve) => setTimeout(resolve, 1500))
+      ]).catch(() => {});
+    }
+
+    await Promise.race([
+      logoutAllAuth(),
+      new Promise<void>((resolve) => setTimeout(resolve, 2000))
+    ]).catch(() => {});
   }
 
   // Lifecycle
@@ -1384,6 +1434,7 @@
 
     const unsubscribe = subscribeAuthState((user) => {
       appUser = user;
+      saveCachedAppUser(user);
       if (user && activeView === 'landing' && !landingAuthLoading) {
         activeView = 'home';
       }
@@ -1792,10 +1843,14 @@
       githubAuthError = '';
       if (!user) {
         if (appUser?.provider === 'github' || !appUser) {
-          await logoutAllAuth();
+          saveCachedAppUser(null);
           appUser = null;
           homeTab = 'learn';
           activeView = 'landing';
+          await Promise.race([
+            logoutAllAuth(),
+            new Promise<void>((resolve) => setTimeout(resolve, 2000))
+          ]).catch(() => {});
         }
       }
     }}

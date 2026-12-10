@@ -169,6 +169,35 @@ export function formatMessageTime(ts: number): string {
 
 // ================= SHARED LOCAL REGISTRY (REAL MULTI-ACCOUNT FALLBACK) =================
 
+const inMemoryDirectoryCache = new Map<string, FriendProfile>();
+let inMemoryDirectoryHydrated = false;
+let lastDirectoryNetworkFetchAt = 0;
+
+function compactAvatarForStorage(avatarUrl?: string, maxDataUrlLen = 8192): string {
+  if (!avatarUrl) return '';
+  if (avatarUrl.startsWith('data:') && avatarUrl.length > maxDataUrlLen) {
+    return '';
+  }
+  return avatarUrl;
+}
+
+function compactProfileForStorage(profile: FriendProfile): FriendProfile {
+  return {
+    ...profile,
+    avatarUrl: compactAvatarForStorage(profile.avatarUrl)
+  };
+}
+
+function hydrateDirectoryCacheOnce(): void {
+  if (inMemoryDirectoryHydrated) return;
+  inMemoryDirectoryHydrated = true;
+  for (const u of Object.values(loadSharedUsers())) {
+    if (u && u.id && !inMemoryDirectoryCache.has(u.id)) {
+      inMemoryDirectoryCache.set(u.id, u);
+    }
+  }
+}
+
 function loadSharedUsers(): Record<string, FriendProfile> {
   try {
     const raw = localStorage.getItem(SHARED_USERS_KEY);
@@ -183,9 +212,16 @@ function loadSharedUsers(): Record<string, FriendProfile> {
 }
 
 export function saveSharedUser(profile: FriendProfile): void {
+  if (!profile.id) return;
+  const prev = inMemoryDirectoryCache.get(profile.id);
+  const fullProfile: FriendProfile = {
+    ...profile,
+    avatarUrl: profile.avatarUrl || prev?.avatarUrl || ''
+  };
+  inMemoryDirectoryCache.set(profile.id, fullProfile);
   try {
     const all = loadSharedUsers();
-    all[profile.id] = profile;
+    all[profile.id] = compactProfileForStorage(fullProfile);
     localStorage.setItem(SHARED_USERS_KEY, JSON.stringify(all));
   } catch {
     // ignore
@@ -194,10 +230,21 @@ export function saveSharedUser(profile: FriendProfile): void {
 
 function saveSharedUsersBatch(profiles: FriendProfile[]): void {
   if (profiles.length === 0) return;
+  for (const p of profiles) {
+    if (!p.id) continue;
+    const prev = inMemoryDirectoryCache.get(p.id);
+    inMemoryDirectoryCache.set(p.id, {
+      ...p,
+      avatarUrl: p.avatarUrl || prev?.avatarUrl || ''
+    });
+  }
   try {
     const all = loadSharedUsers();
     for (const p of profiles) {
-      if (p.id) all[p.id] = p;
+      if (p.id) {
+        const mem = inMemoryDirectoryCache.get(p.id) ?? p;
+        all[p.id] = compactProfileForStorage(mem);
+      }
     }
     localStorage.setItem(SHARED_USERS_KEY, JSON.stringify(all));
   } catch {
@@ -412,14 +459,14 @@ export function mapServerFriend(raw: any): FriendProfile {
 
 // ================= PRESENCE & USER REGISTRATION =================
 
-function toCloudRecord(p: FriendProfile): CloudUserRecord {
+function toCloudRecord(p: FriendProfile, compactAvatar = false): CloudUserRecord {
   const theme = normalizeProfileTheme(p.profileTheme);
   return {
     id: p.id,
     username: p.username,
     displayName: p.displayName,
     email: p.email || '',
-    avatarUrl: p.avatarUrl || '',
+    avatarUrl: compactAvatar ? compactAvatarForStorage(p.avatarUrl, 4096) : p.avatarUrl || '',
     status: p.status,
     lastActiveAt: p.lastActiveAt,
     bio: p.bio,
@@ -628,8 +675,6 @@ export async function markUserOffline(userId: string, isFirebaseAuth: boolean): 
 
 // ================= SEARCH REGISTERED USERS =================
 
-const inMemoryDirectoryCache = new Map<string, FriendProfile>();
-
 function filterAndSortUsers(users: Iterable<FriendProfile>, currentUserId: string, q: string): FriendProfile[] {
   const cleanQ = q.trim().toLowerCase().replace(/^@+/, '');
   const list: FriendProfile[] = [];
@@ -648,26 +693,17 @@ function filterAndSortUsers(users: Iterable<FriendProfile>, currentUserId: strin
       profileTheme: normalizeProfileTheme(u.profileTheme)
     });
   }
-  return list.sort((a, b) => {
-    if (a.status !== b.status) return a.status === 'online' ? -1 : 1;
-    return b.stats.xp - a.stats.xp;
-  });
+  return list
+    .sort((a, b) => {
+      if (a.status !== b.status) return a.status === 'online' ? -1 : 1;
+      return b.stats.xp - a.stats.xp;
+    })
+    .slice(0, 30);
 }
 
 export function getCachedRegisteredUsers(currentUserId: string, queryText: string): FriendProfile[] {
-  const merged = new Map<string, FriendProfile>();
-  for (const u of Object.values(loadSharedUsers())) {
-    if (u.id && u.id !== currentUserId) {
-      merged.set(u.id, u);
-      inMemoryDirectoryCache.set(u.id, u);
-    }
-  }
-  for (const [id, u] of inMemoryDirectoryCache.entries()) {
-    if (id !== currentUserId) {
-      merged.set(id, pickFresherUserProfile(merged.get(id), u));
-    }
-  }
-  return filterAndSortUsers(merged.values(), currentUserId, queryText);
+  hydrateDirectoryCacheOnce();
+  return filterAndSortUsers(inMemoryDirectoryCache.values(), currentUserId, queryText);
 }
 
 export async function searchRegisteredUsers(
@@ -680,23 +716,32 @@ export async function searchRegisteredUsers(
   }
 ): Promise<FriendProfile[]> {
   const q = queryText.trim().toLowerCase().replace(/^@+/, '');
+  hydrateDirectoryCacheOnce();
   const merged = new Map<string, FriendProfile>();
 
-  // 1. Data lokal & cache memori instan (0 ms)
-  for (const u of getCachedRegisteredUsers(currentUserId, '')) {
-    merged.set(u.id, u);
+  // 1. Data memori instan (0 ms, tanpa re-parse localStorage)
+  for (const [id, u] of inMemoryDirectoryCache.entries()) {
+    if (id !== currentUserId) {
+      merged.set(id, u);
+    }
   }
   if (merged.size > 0 && options?.onPartial) {
     options.onPartial(filterAndSortUsers(merged.values(), currentUserId, q));
   }
 
-  const newlyFetched: FriendProfile[] = [];
+  // Jika cache jaringan baru saja disegarkan (< 15 detik) dan bukan paksa refresh, hindari query berat berulang saat mengetik
+  if (!options?.forceCloud && merged.size > 0 && Date.now() - lastDirectoryNetworkFetchAt < 15_000) {
+    return filterAndSortUsers(merged.values(), currentUserId, q);
+  }
 
-  // 2. Jalankan relay backend & Cloud Firestore secara PARALEL (tidak saling tunggu)
+  const newlyFetched: FriendProfile[] = [];
+  lastDirectoryNetworkFetchAt = Date.now();
+
+  // 2. Jalankan relay backend & Cloud Firestore secara PARALEL (timeout ringkas agar UI responsif)
   const backendPromise = fetchWithTimeout(
     `/api/friends/search?user_id=${encodeURIComponent(currentUserId)}&q=${encodeURIComponent(q)}`,
     undefined,
-    1500
+    1200
   )
     .then(async (res) => {
       if (!res.ok) return;
@@ -718,7 +763,7 @@ export async function searchRegisteredUsers(
     });
 
   const cloudPromise = isFirebaseAuth
-    ? withTimeout(listCloudRegisteredUsers(currentUserId, Boolean(options?.forceCloud)), 4000, null).then(
+    ? withTimeout(listCloudRegisteredUsers(currentUserId, Boolean(options?.forceCloud)), 2500, null).then(
         (cloudUsers) => {
           if (!cloudUsers) return;
           for (const cu of cloudUsers) {
@@ -883,7 +928,7 @@ export async function resolveFriendshipsSnapshot(
   // Jalankan pengambilan Cloud Firestore dan Backend Relay secara PARALEL
   const cloudFetchPromise =
     isFirebaseAuth && (forceFetchCloud || effectiveCloud === null)
-      ? withTimeout(fetchCloudFriendshipsOnce(currentUserId), 5000, null)
+      ? withTimeout(fetchCloudFriendshipsOnce(currentUserId), 2500, null)
       : Promise.resolve(effectiveCloud);
 
   const backendListPromise = fetchWithTimeout(
@@ -1027,7 +1072,7 @@ export async function resolveFriendshipsSnapshot(
   );
 
   if (isFirebaseAuth && missingPeerIds.length > 0) {
-    const cloudProfiles = await withTimeout(fetchCloudUsersByIds(missingPeerIds), 4000, {});
+    const cloudProfiles = await withTimeout(fetchCloudUsersByIds(missingPeerIds), 2500, {});
     for (const [pid, cu] of Object.entries(cloudProfiles)) {
       const mapped = mapCloudUserToFriend(cu);
       newlyFetchedUsers.push(mapped);
@@ -1117,8 +1162,8 @@ export async function sendRealFriendRequest(
       toUserId: targetUser.id,
       participants: [fromUserId, targetUser.id].sort(),
       status: 'pending',
-      fromProfile: toCloudRecord(fromProfile),
-      toProfile: toCloudRecord(targetUser),
+      fromProfile: toCloudRecord(fromProfile, true),
+      toProfile: toCloudRecord(targetUser, true),
       createdAt: now,
       updatedAt: now
     };
@@ -1126,16 +1171,16 @@ export async function sendRealFriendRequest(
   saveSharedFriendships(localMap);
   broadcastFriendsEvent('friend_request', { toUserId: targetUser.id, fromUserId });
 
-  // Jalankan pengiriman ke Cloud Firestore dan Backend Relay (SSE push) secara PARALEL
+  // Jalankan pengiriman ke Cloud Firestore dan Backend Relay (SSE push) secara PARALEL dengan payload ringkas
   const cloudPromise: Promise<{ status: 'accepted' | 'pending' | null; error?: string }> = isFirebaseAuth
     ? withTimeout(
         sendCloudFriendRequest(
           fromUserId,
           targetUser.id,
-          toCloudRecord(fromProfile),
-          toCloudRecord(targetUser)
+          toCloudRecord(fromProfile, true),
+          toCloudRecord(targetUser, true)
         ),
-        2000,
+        2500,
         { status: null, error: 'timeout' }
       )
     : Promise.resolve({ status: null });
@@ -1277,13 +1322,12 @@ export async function fetchMessagesFromBackend(userId: string, peerId: string): 
   }
 }
 
-export async function sendRealPrivateMessage(
+export function createClientPrivateMessage(
   senderId: string,
   receiverId: string,
-  text: string,
-  isFirebaseAuth: boolean
-): Promise<PrivateMessage> {
-  const msg: PrivateMessage = {
+  text: string
+): PrivateMessage {
+  return {
     id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     senderId,
     receiverId,
@@ -1291,6 +1335,16 @@ export async function sendRealPrivateMessage(
     createdAt: Date.now(),
     read: false
   };
+}
+
+export async function sendRealPrivateMessage(
+  senderId: string,
+  receiverId: string,
+  text: string,
+  isFirebaseAuth: boolean,
+  existingMsg?: PrivateMessage
+): Promise<PrivateMessage> {
+  const msg = existingMsg ?? createClientPrivateMessage(senderId, receiverId, text);
 
   saveLocalMessageForPair(senderId, receiverId, msg);
 
@@ -1303,31 +1357,11 @@ export async function sendRealPrivateMessage(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sender_id: senderId, receiver_id: receiverId, text })
+      body: JSON.stringify({ id: msg.id, sender_id: senderId, receiver_id: receiverId, text })
     },
     3000
-  )
-    .then(async (res) => {
-      if (!res.ok) return null;
-      const json = await res.json().catch(() => null);
-      if (json?.success && json.data?.message) {
-        return {
-          id: String(json.data.message.id),
-          senderId: String(json.data.message.sender_id),
-          receiverId: String(json.data.message.receiver_id),
-          text: String(json.data.message.text),
-          createdAt: Number(json.data.message.created_at) || msg.createdAt,
-          read: Boolean(json.data.message.read)
-        } satisfies PrivateMessage;
-      }
-      return null;
-    })
-    .catch(() => null);
+  ).catch(() => null);
 
-  const [, backendMsg] = await Promise.all([cloudSendPromise, backendSendPromise]);
-  if (backendMsg) {
-    return backendMsg;
-  }
-
+  await Promise.all([cloudSendPromise, backendSendPromise]);
   return msg;
 }

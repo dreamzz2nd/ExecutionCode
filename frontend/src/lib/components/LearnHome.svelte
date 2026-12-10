@@ -53,6 +53,7 @@
     type FriendProfile,
     type FriendRequestItem
   } from '../friends';
+  import { makeFriendshipPairId } from '../firebase';
   import {
     buildWeeklyLeaderboardEntries,
     getNextWeekResetCountdownLabel,
@@ -469,12 +470,13 @@
 
     const unsubSSE = subscribeBackendFriendsStream(accountScope, (ev) => {
       if (ev.type === 'friend_request') {
-        if (ev.from_profile && ev.pair_id) {
+        if (ev.from_profile) {
           const sender = mapServerFriend(ev.from_profile);
           const createdAt = Number(ev.created_at) || Date.now();
+          const canonicalPairId = makeFriendshipPairId(accountScope, sender.id);
           saveSharedUser(sender);
           upsertLocalFriendshipRecord({
-            id: String(ev.pair_id),
+            id: canonicalPairId,
             fromUserId: sender.id,
             toUserId: accountScope,
             participants: [accountScope, sender.id].sort(),
@@ -482,15 +484,16 @@
             createdAt,
             updatedAt: Date.now()
           });
-          if (!incomingFriendRequests.some((r) => r.pairId === ev.pair_id)) {
+          if (!incomingFriendRequests.some((r) => r.pairId === canonicalPairId || r.user.id === sender.id)) {
             incomingFriendRequests = [
-              { pairId: String(ev.pair_id), createdAt, user: sender },
+              { pairId: canonicalPairId, createdAt, user: sender },
               ...incomingFriendRequests
             ];
           }
           updateIncomingPopupAndBadge(friendsList, incomingFriendRequests, accountScope);
+        } else {
+          void refreshFriendshipsOnly(false);
         }
-        void refreshFriendshipsOnly(false);
       } else if (ev.type === 'friends_update') {
         if (ev.action === 'accept' && ev.peer_profile) {
           const peer = mapServerFriend(ev.peer_profile);
@@ -797,7 +800,15 @@
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
         <span class="flex items-center gap-4 min-w-0">
-          <img src={iconFriends} alt="" class="w-8 h-8 object-contain shrink-0" />
+          <span class="relative shrink-0">
+            <img src={iconFriends} alt="" class="w-8 h-8 object-contain shrink-0" />
+            {#if incomingFriendRequests.length > 0}
+              <span class="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5" aria-hidden="true">
+                <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500 border border-white"></span>
+              </span>
+            {/if}
+          </span>
           <span>Teman</span>
         </span>
         {#if unreadFriendMessages > 0}
@@ -1542,6 +1553,7 @@
           openRequestsSignal={openFriendRequestsSignal}
           {incomingMessageSignal}
           onRefreshFriendships={refreshFriendshipsAndPresence}
+          onCheckFriendRequests={refreshFriendshipsOnly}
           onRespondFriendRequest={handleRespondFriendRequest}
           {onLoginGoogle}
           {onLoginGithub}

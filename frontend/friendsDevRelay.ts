@@ -440,8 +440,9 @@ export function friendsDevRelayPlugin(): Plugin {
             if (!senderId || !receiverId || !text) {
               return sendJSON(res, 400, { success: false, message: 'Data pesan tidak lengkap' });
             }
+            const rawId = String(body?.id || '').trim();
             const msg: RelayPrivateMessage = {
-              id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              id: rawId && rawId.length <= 120 ? rawId : `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
               sender_id: senderId,
               receiver_id: receiverId,
               text,

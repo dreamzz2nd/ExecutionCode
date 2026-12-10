@@ -89,6 +89,7 @@ type RespondFriendRequest struct {
 }
 
 type SendMessageRequest struct {
+	ID         string `json:"id,omitempty"`
 	SenderID   string `json:"sender_id"`
 	ReceiverID string `json:"receiver_id"`
 	Text       string `json:"text"`
@@ -585,7 +586,19 @@ func handleFriendsAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	friendsStore.friendships[pairID] = rec
 
-	go pushFriendsSSE(matched.ID, map[string]any{"type": "friend_request", "pair_id": pairID, "from_user_id": userID})
+	var senderProfile *FriendProfile
+	if sp, ok := friendsStore.directory[userID]; ok {
+		live := computeLiveStatus(sp, nowMs)
+		senderProfile = &live
+	}
+
+	go pushFriendsSSE(matched.ID, map[string]any{
+		"type":         "friend_request",
+		"pair_id":      pairID,
+		"from_user_id": userID,
+		"created_at":   nowMs,
+		"from_profile": senderProfile,
+	})
 	go pushFriendsSSE(userID, map[string]any{"type": "friends_update", "pair_id": pairID})
 
 	sendJSON(w, http.StatusOK, Response{
@@ -720,8 +733,12 @@ func handleFriendsMessages(w http.ResponseWriter, r *http.Request) {
 		}
 
 		nowMs := time.Now().UnixMilli()
+		msgID := strings.TrimSpace(req.ID)
+		if msgID == "" || len(msgID) > 120 {
+			msgID = fmt.Sprintf("msg-%d-%d", nowMs, time.Now().UnixNano()%10000)
+		}
 		msg := PrivateMessage{
-			ID:         fmt.Sprintf("msg-%d-%d", nowMs, time.Now().UnixNano()%10000),
+			ID:         msgID,
 			SenderID:   senderID,
 			ReceiverID: receiverID,
 			Text:       text,

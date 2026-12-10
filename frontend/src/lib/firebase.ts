@@ -295,7 +295,7 @@ export async function markCloudUserOffline(userId: string): Promise<void> {
 
 let cloudUsersCache: { ts: number; users: CloudUserRecord[] } | null = null;
 let inFlightCloudUsersPromise: Promise<CloudUserRecord[] | null> | null = null;
-const CLOUD_USERS_CACHE_TTL_MS = 15_000;
+const CLOUD_USERS_CACHE_TTL_MS = 60_000;
 
 export async function listAllCloudUsers(forceRefresh = false): Promise<CloudUserRecord[] | null> {
   const now = Date.now();
@@ -308,7 +308,7 @@ export async function listAllCloudUsers(forceRefresh = false): Promise<CloudUser
 
   inFlightCloudUsersPromise = (async () => {
     try {
-      const q = query(collection(db, 'excode_users'), limit(100));
+      const q = query(collection(db, 'excode_users'), limit(60));
       const snap = await getDocs(q);
       const out: CloudUserRecord[] = [];
       snap.forEach((docSnap) => {

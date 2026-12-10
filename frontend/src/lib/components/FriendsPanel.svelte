@@ -12,6 +12,7 @@
   } from '../profileThemes';
   import {
     countLocalUnreadForUser,
+    createClientPrivateMessage,
     deriveDefaultUsername,
     fetchMessagesFromBackend,
     formatLastSeen,
@@ -58,6 +59,7 @@
     openRequestsSignal?: number;
     incomingMessageSignal?: number;
     onRefreshFriendships?: (forceCloud?: boolean) => Promise<void>;
+    onCheckFriendRequests?: (forceCloud?: boolean) => Promise<unknown>;
     onRespondFriendRequest?: (pairId: string, action: 'accept' | 'reject' | 'remove') => Promise<void>;
     onLoginGoogle?: () => void;
     onLoginGithub?: () => void;
@@ -87,6 +89,7 @@
     openRequestsSignal = 0,
     incomingMessageSignal = 0,
     onRefreshFriendships,
+    onCheckFriendRequests,
     onRespondFriendRequest,
     onLoginGoogle,
     onLoginGithub,
@@ -212,7 +215,11 @@
     showRequestsModal = true;
     isCheckingRequests = true;
     try {
-      await syncPresenceAndDirectory(forceCloud);
+      if (onCheckFriendRequests) {
+        await onCheckFriendRequests(forceCloud);
+      } else {
+        await syncPresenceAndDirectory(forceCloud);
+      }
       const now = new Date();
       lastCheckedLabel = `Terakhir dicek ${now.toLocaleTimeString('id-ID', {
         hour: '2-digit',
@@ -437,7 +444,7 @@
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => {
       void runUserSearch(false);
-    }, 120);
+    }, 280);
   }
 
   function toggleAddFriendPanel() {
@@ -472,7 +479,11 @@
       addFriendFeedback = `Permintaan pertemanan terkirim ke ${targetUser.displayName} (@${targetUser.username}).`;
       sound.playSuccess();
     }
-    void syncPresenceAndDirectory(false);
+    if (onCheckFriendRequests) {
+      void onCheckFriendRequests(false);
+    } else {
+      void syncPresenceAndDirectory(false);
+    }
   }
 
   async function handleRespondRequest(pairId: string, action: 'accept' | 'reject' | 'remove') {
@@ -502,25 +513,20 @@
     await syncPresenceAndDirectory();
   }
 
-  async function handleSendMessage(e: SubmitEvent) {
+  function handleSendMessage(e: SubmitEvent) {
     e.preventDefault();
     const peer = selectedFriend;
     const text = draftMessage.trim();
     if (!peer || !text || !isLoggedIn) return;
 
     draftMessage = '';
-    const saved = await sendRealPrivateMessage(accountScope, peer.id, text, isFirebaseAuth);
-    saveLocalMessageForPair(accountScope, peer.id, saved);
-
-    const current = messagesByPeer[peer.id] ?? [];
-    if (!current.some((m) => m.id === saved.id)) {
-      messagesByPeer = {
-        ...messagesByPeer,
-        [peer.id]: [...current, saved]
-      };
-    }
+    const optimisticMsg = createClientPrivateMessage(accountScope, peer.id, text);
+    saveLocalMessageForPair(accountScope, peer.id, optimisticMsg);
+    mergeMessagesIntoPeer(peer.id, [optimisticMsg], true);
     sound.playStep();
     scrollChatToBottom();
+
+    void sendRealPrivateMessage(accountScope, peer.id, text, isFirebaseAuth, optimisticMsg);
   }
 
   function relationshipStatusForUser(userId: string): 'friend' | 'incoming' | 'outgoing' | 'none' {
@@ -597,9 +603,15 @@
       <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          onclick={() => void openRequestsChecker()}
+          onclick={() => void openRequestsChecker(true)}
           class="duo-btn duo-outline px-3.5 py-2.5 text-xs gap-1.5 bg-white! relative"
         >
+          {#if incomingRequests.length > 0}
+            <span class="absolute -top-1 -right-1 flex h-3 w-3" aria-hidden="true">
+              <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+              <span class="relative inline-flex rounded-full h-3 w-3 bg-rose-500 border border-white"></span>
+            </span>
+          {/if}
           <span>📩</span>
           <span>Cek Request</span>
           {#if incomingRequests.length > 0}

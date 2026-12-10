@@ -565,7 +565,7 @@ export async function registerAndHeartbeatUser(payload: {
   saveSharedUser(profile);
 
   const cloudPromise = payload.isFirebaseAuth
-    ? withTimeout(upsertCloudUserProfile(toCloudRecord(profile)), 1500, false)
+    ? withTimeout(upsertCloudUserProfile(toCloudRecord(profile)), 4500, false)
     : Promise.resolve(false);
 
   const backendPromise = fetchWithTimeout(
@@ -1294,17 +1294,21 @@ export async function sendRealPrivateMessage(
 
   saveLocalMessageForPair(senderId, receiverId, msg);
 
-  if (isFirebaseAuth) {
-    await sendCloudChatMessage(msg);
-  }
+  const cloudSendPromise = isFirebaseAuth
+    ? withTimeout(sendCloudChatMessage(msg), 3500, false)
+    : Promise.resolve(false);
 
-  try {
-    const res = await fetch('/api/friends/messages', {
+  const backendSendPromise = fetchWithTimeout(
+    '/api/friends/messages',
+    {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sender_id: senderId, receiver_id: receiverId, text })
-    });
-    if (res.ok) {
+    },
+    3000
+  )
+    .then(async (res) => {
+      if (!res.ok) return null;
       const json = await res.json().catch(() => null);
       if (json?.success && json.data?.message) {
         return {
@@ -1314,11 +1318,15 @@ export async function sendRealPrivateMessage(
           text: String(json.data.message.text),
           createdAt: Number(json.data.message.created_at) || msg.createdAt,
           read: Boolean(json.data.message.read)
-        };
+        } satisfies PrivateMessage;
       }
-    }
-  } catch {
-    // ignore backend unavailability
+      return null;
+    })
+    .catch(() => null);
+
+  const [, backendMsg] = await Promise.all([cloudSendPromise, backendSendPromise]);
+  if (backendMsg) {
+    return backendMsg;
   }
 
   return msg;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import UserAvatar from './UserAvatar.svelte';
   import TechIcon from './TechIcon.svelte';
   import { getLanguageById, type LanguageId } from '../languages';
@@ -244,8 +244,12 @@
     Object.values(unreadByPeer).reduce((acc, n) => acc + n, 0) + incomingRequests.length
   );
 
+  let lastReportedUnread = -1;
   $effect(() => {
-    onUnreadCountChange?.(totalUnread);
+    if (totalUnread !== lastReportedUnread) {
+      lastReportedUnread = totalUnread;
+      onUnreadCountChange?.(totalUnread);
+    }
   });
 
   const onlineCount = $derived(friends.filter((f) => f.status === 'online').length);
@@ -279,57 +283,85 @@
 
   const xpDiff = $derived(selectedFriend ? myXp - selectedFriend.stats.xp : 0);
 
-  // Real-time chat subscription untuk teman terpilih
-  $effect(() => {
-    const peer = selectedFriend;
-    const _signal = incomingMessageSignal;
-    if (!isLoggedIn || !peer || accountScope === 'guest') return;
+  function threadsEqual(a: PrivateMessage[], b: PrivateMessage[]): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i].id !== b[i].id || a[i].read !== b[i].read) return false;
+    }
+    return true;
+  }
 
-    const initialLocal = loadLocalMessagesForPair(accountScope, peer.id);
+  function mergeMessagesIntoPeer(peerId: string, incoming: PrivateMessage[], markIncomingRead: boolean): boolean {
+    if (!peerId || incoming.length === 0) return false;
+    const existing = untrack(() => messagesByPeer[peerId] ?? []);
+    const byId = new Map(existing.map((m) => [m.id, m]));
+    for (const cm of incoming) {
+      const prev = byId.get(cm.id);
+      const nextRead = Boolean(cm.read || prev?.read || (markIncomingRead && cm.senderId === peerId));
+      byId.set(cm.id, { ...cm, read: nextRead });
+    }
+    const merged = Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt);
+    if (threadsEqual(existing, merged)) return false;
+    const grew = merged.length > existing.length;
+    messagesByPeer = {
+      ...untrack(() => messagesByPeer),
+      [peerId]: merged
+    };
+    return grew;
+  }
+
+  // Real-time chat subscription untuk teman terpilih (hanya bergantung pada peerId, status login & signal pesan)
+  $effect(() => {
+    const peerId = selectedFriend?.id ?? '';
+    const scope = accountScope;
+    const _signal = incomingMessageSignal;
+    if (!isLoggedIn || !peerId || scope === 'guest') return;
+
+    let cancelled = false;
+    const initialLocal = loadLocalMessagesForPair(scope, peerId);
     if (initialLocal.length > 0) {
-      messagesByPeer = { ...messagesByPeer, [peer.id]: initialLocal };
+      const grew = mergeMessagesIntoPeer(peerId, initialLocal, untrack(() => detailTab === 'chat'));
+      if (grew && untrack(() => detailTab === 'chat')) scrollChatToBottom();
     }
 
-    const unsub = subscribeMessagesRealtime(accountScope, peer.id, isFirebaseAuth, (cloudMsgs) => {
-      const existing = messagesByPeer[peer.id] ?? [];
-      const byId = new Map(existing.map((m) => [m.id, m]));
-      for (const cm of cloudMsgs) {
-        byId.set(cm.id, detailTab === 'chat' && cm.senderId === peer.id ? { ...cm, read: true } : cm);
-      }
-      messagesByPeer = {
-        ...messagesByPeer,
-        [peer.id]: Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt)
-      };
-      if (detailTab === 'chat') scrollChatToBottom();
+    const unsub = subscribeMessagesRealtime(scope, peerId, isFirebaseAuth, (cloudMsgs) => {
+      if (cancelled) return;
+      const isChat = untrack(() => detailTab === 'chat');
+      const grew = mergeMessagesIntoPeer(peerId, cloudMsgs, isChat);
+      if (grew && isChat) scrollChatToBottom();
     });
 
-    void fetchMessagesFromBackend(accountScope, peer.id).then((srvMsgs) => {
-      if (!srvMsgs || srvMsgs.length === 0) return;
-      const existing = messagesByPeer[peer.id] ?? [];
-      const byId = new Map(existing.map((m) => [m.id, m]));
-      for (const sm of srvMsgs) byId.set(sm.id, sm);
-      messagesByPeer = {
-        ...messagesByPeer,
-        [peer.id]: Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt)
-      };
+    void fetchMessagesFromBackend(scope, peerId).then((srvMsgs) => {
+      if (cancelled || !srvMsgs || srvMsgs.length === 0) return;
+      const isChat = untrack(() => detailTab === 'chat');
+      const grew = mergeMessagesIntoPeer(peerId, srvMsgs, isChat);
+      if (grew && isChat) scrollChatToBottom();
     });
 
-    return () => unsub();
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   });
 
   function markThreadRead(peerId: string) {
     markLocalThreadRead(accountScope, peerId);
-    const list = messagesByPeer[peerId];
+    const list = untrack(() => messagesByPeer[peerId]);
     if (!list || !list.some((m) => m.senderId === peerId && !m.read)) return;
     messagesByPeer = {
-      ...messagesByPeer,
+      ...untrack(() => messagesByPeer),
       [peerId]: list.map((m) => (m.senderId === peerId ? { ...m, read: true } : m))
     };
   }
 
   $effect(() => {
-    if (selectedFriend && detailTab === 'chat') {
-      markThreadRead(selectedFriend.id);
+    const peerId = selectedFriend?.id ?? '';
+    const isChat = detailTab === 'chat';
+    if (!peerId || !isChat) return;
+    // Pantau panjang thread saja, bukan mutasi object messagesByPeer secara langsung
+    const msgCount = messagesByPeer[peerId]?.length ?? 0;
+    if (msgCount >= 0) {
+      markThreadRead(peerId);
     }
   });
 

@@ -47,13 +47,13 @@ let goProbeAt = 0;
 
 async function isGoBackendFriendsAvailable(): Promise<boolean> {
   const now = Date.now();
-  if (goFriendsSupported !== null && now - goProbeAt < 15_000) {
+  if (goFriendsSupported !== null && now - goProbeAt < 60_000) {
     return goFriendsSupported;
   }
   goProbeAt = now;
   try {
     const controller = new AbortController();
-    const t = setTimeout(() => controller.abort(), 800);
+    const t = setTimeout(() => controller.abort(), 250);
     const res = await fetch('http://127.0.0.1:8080/api/friends/search?user_id=probe', {
       signal: controller.signal
     });
@@ -289,12 +289,13 @@ export function friendsDevRelayPlugin(): Plugin {
           }
 
           // Jika pengirim mengirim snapshot profil target (dari Firestore), pastikan tersimpan di directory
+          if (body?.from_profile && body.from_profile.id) {
+            directory.set(body.from_profile.id, body.from_profile as RelayFriendProfile);
+          }
+          const senderProfile = directory.get(userId);
           if (!matched && body?.target_profile && body.target_profile.id) {
             matched = body.target_profile as RelayFriendProfile;
             directory.set(matched.id, matched);
-          }
-          if (body?.from_profile && body.from_profile.id) {
-            directory.set(body.from_profile.id, body.from_profile as RelayFriendProfile);
           }
 
           if (!matched) {
@@ -308,8 +309,18 @@ export function friendsDevRelayPlugin(): Plugin {
               existing.status = 'accepted';
               existing.updated_at = now;
               friendships.set(pid, existing);
-              pushSSE(matched.id, { type: 'friends_update', pair_id: pid });
-              pushSSE(userId, { type: 'friends_update', pair_id: pid });
+              pushSSE(matched.id, {
+                type: 'friends_update',
+                action: 'accept',
+                pair_id: pid,
+                peer_profile: senderProfile ? computeLive(senderProfile, now) : undefined
+              });
+              pushSSE(userId, {
+                type: 'friends_update',
+                action: 'accept',
+                pair_id: pid,
+                peer_profile: computeLive(matched, now)
+              });
             }
             return sendJSON(res, 200, {
               success: true,
@@ -328,8 +339,14 @@ export function friendsDevRelayPlugin(): Plugin {
           };
           friendships.set(pid, rec);
 
-          pushSSE(matched.id, { type: 'friend_request', pair_id: pid, from_user_id: userId });
-          pushSSE(userId, { type: 'friends_update', pair_id: pid });
+          pushSSE(matched.id, {
+            type: 'friend_request',
+            pair_id: pid,
+            from_user_id: userId,
+            created_at: now,
+            from_profile: senderProfile ? computeLive(senderProfile, now) : undefined
+          });
+          pushSSE(userId, { type: 'friends_update', action: 'pending', pair_id: pid });
 
           return sendJSON(res, 200, {
             success: true,
@@ -353,17 +370,30 @@ export function friendsDevRelayPlugin(): Plugin {
             if (rec.to_user_id !== userId) {
               return sendJSON(res, 403, { success: false, message: 'Tidak diizinkan' });
             }
+            const now = Date.now();
             rec.status = 'accepted';
-            rec.updated_at = Date.now();
+            rec.updated_at = now;
             friendships.set(pid, rec);
-            pushSSE(rec.from_user_id, { type: 'friends_update', pair_id: pid });
-            pushSSE(rec.to_user_id, { type: 'friends_update', pair_id: pid });
+            const fromProf = directory.get(rec.from_user_id);
+            const toProf = directory.get(rec.to_user_id);
+            pushSSE(rec.from_user_id, {
+              type: 'friends_update',
+              action: 'accept',
+              pair_id: pid,
+              peer_profile: toProf ? computeLive(toProf, now) : undefined
+            });
+            pushSSE(rec.to_user_id, {
+              type: 'friends_update',
+              action: 'accept',
+              pair_id: pid,
+              peer_profile: fromProf ? computeLive(fromProf, now) : undefined
+            });
             return sendJSON(res, 200, { success: true, message: 'Diterima', data: { friendship: rec } });
           }
 
           friendships.delete(pid);
-          pushSSE(rec.from_user_id, { type: 'friends_update', pair_id: pid });
-          pushSSE(rec.to_user_id, { type: 'friends_update', pair_id: pid });
+          pushSSE(rec.from_user_id, { type: 'friends_update', action: action || 'remove', pair_id: pid });
+          pushSSE(rec.to_user_id, { type: 'friends_update', action: action || 'remove', pair_id: pid });
           return sendJSON(res, 200, { success: true, message: 'Dihapus' });
         }
 

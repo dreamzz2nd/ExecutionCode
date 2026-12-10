@@ -182,10 +182,23 @@ function loadSharedUsers(): Record<string, FriendProfile> {
   return {};
 }
 
-function saveSharedUser(profile: FriendProfile): void {
+export function saveSharedUser(profile: FriendProfile): void {
   try {
     const all = loadSharedUsers();
     all[profile.id] = profile;
+    localStorage.setItem(SHARED_USERS_KEY, JSON.stringify(all));
+  } catch {
+    // ignore
+  }
+}
+
+function saveSharedUsersBatch(profiles: FriendProfile[]): void {
+  if (profiles.length === 0) return;
+  try {
+    const all = loadSharedUsers();
+    for (const p of profiles) {
+      if (p.id) all[p.id] = p;
+    }
     localStorage.setItem(SHARED_USERS_KEY, JSON.stringify(all));
   } catch {
     // ignore
@@ -211,6 +224,12 @@ function saveSharedFriendships(map: Record<string, CloudFriendshipRecord>): void
   } catch {
     // ignore
   }
+}
+
+export function upsertLocalFriendshipRecord(record: CloudFriendshipRecord): void {
+  const map = loadSharedFriendships();
+  map[record.id] = record;
+  saveSharedFriendships(map);
 }
 
 function loadSharedMessagesMap(): Record<string, PrivateMessage[]> {
@@ -301,7 +320,7 @@ function mapCloudUserToFriend(u: CloudUserRecord): FriendProfile {
   };
 }
 
-function mapServerFriend(raw: any): FriendProfile {
+export function mapServerFriend(raw: any): FriendProfile {
   const rawTheme = raw.profile_theme;
   const lastActive = Number(raw.last_active_at) || Date.now();
   return {
@@ -399,6 +418,16 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
   ]);
 }
 
+async function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit, ms = 1500): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function broadcastFriendsEvent(type: string, detail?: Record<string, any>) {
   try {
     if (typeof BroadcastChannel !== 'undefined') {
@@ -487,39 +516,43 @@ export async function registerAndHeartbeatUser(payload: {
   saveSharedUser(profile);
 
   const cloudPromise = payload.isFirebaseAuth
-    ? withTimeout(upsertCloudUserProfile(toCloudRecord(profile)), 4000, false)
+    ? withTimeout(upsertCloudUserProfile(toCloudRecord(profile)), 1500, false)
     : Promise.resolve(false);
 
-  const backendPromise = fetch('/api/friends/heartbeat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      user_id: profile.id,
-      username: profile.username,
-      display_name: profile.displayName,
-      email: profile.email,
-      avatar_url: profile.avatarUrl,
-      bio: profile.bio,
-      profile_theme: {
-        preset_id: theme.presetId,
-        primary_color: theme.primaryColor,
-        accent_color: theme.accentColor
-      },
-      stats: {
-        xp: profile.stats.xp,
-        weekly_xp: profile.stats.weeklyXp ?? 0,
-        weekly_xp_week_key: profile.stats.weeklyXpWeekKey ?? '',
-        streak: profile.stats.streak,
-        energy: profile.stats.energy,
-        hearts: profile.stats.hearts,
-        completed_lessons: profile.stats.completedLessons,
-        correct_quizzes: profile.stats.correctQuizzes,
-        accuracy_percent: profile.stats.accuracyPercent,
-        favorite_language: profile.stats.favoriteLanguage,
-        rank_title: profile.stats.rankTitle
-      }
-    })
-  })
+  const backendPromise = fetchWithTimeout(
+    '/api/friends/heartbeat',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        user_id: profile.id,
+        username: profile.username,
+        display_name: profile.displayName,
+        email: profile.email,
+        avatar_url: profile.avatarUrl,
+        bio: profile.bio,
+        profile_theme: {
+          preset_id: theme.presetId,
+          primary_color: theme.primaryColor,
+          accent_color: theme.accentColor
+        },
+        stats: {
+          xp: profile.stats.xp,
+          weekly_xp: profile.stats.weeklyXp ?? 0,
+          weekly_xp_week_key: profile.stats.weeklyXpWeekKey ?? '',
+          streak: profile.stats.streak,
+          energy: profile.stats.energy,
+          hearts: profile.stats.hearts,
+          completed_lessons: profile.stats.completedLessons,
+          correct_quizzes: profile.stats.correctQuizzes,
+          accuracy_percent: profile.stats.accuracyPercent,
+          favorite_language: profile.stats.favoriteLanguage,
+          rank_title: profile.stats.rankTitle
+        }
+      })
+    },
+    1500
+  )
     .then((r) => r.ok)
     .catch(() => false);
 
@@ -546,71 +579,116 @@ export async function markUserOffline(userId: string, isFirebaseAuth: boolean): 
 
 // ================= SEARCH REGISTERED USERS =================
 
+const inMemoryDirectoryCache = new Map<string, FriendProfile>();
+
+function filterAndSortUsers(users: Iterable<FriendProfile>, currentUserId: string, q: string): FriendProfile[] {
+  const cleanQ = q.trim().toLowerCase().replace(/^@+/, '');
+  const list: FriendProfile[] = [];
+  for (const u of users) {
+    if (!u.id || u.id === currentUserId) continue;
+    if (cleanQ) {
+      const match =
+        u.username.toLowerCase().includes(cleanQ) ||
+        u.displayName.toLowerCase().includes(cleanQ) ||
+        (u.email ? u.email.toLowerCase().includes(cleanQ) : false);
+      if (!match) continue;
+    }
+    list.push({
+      ...u,
+      status: computeFriendStatus(u.lastActiveAt, u.status),
+      profileTheme: normalizeProfileTheme(u.profileTheme)
+    });
+  }
+  return list.sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'online' ? -1 : 1;
+    return b.stats.xp - a.stats.xp;
+  });
+}
+
+export function getCachedRegisteredUsers(currentUserId: string, queryText: string): FriendProfile[] {
+  const merged = new Map<string, FriendProfile>();
+  for (const u of Object.values(loadSharedUsers())) {
+    if (u.id && u.id !== currentUserId) {
+      merged.set(u.id, u);
+      inMemoryDirectoryCache.set(u.id, u);
+    }
+  }
+  for (const [id, u] of inMemoryDirectoryCache.entries()) {
+    if (id !== currentUserId) {
+      merged.set(id, pickFresherUserProfile(merged.get(id), u));
+    }
+  }
+  return filterAndSortUsers(merged.values(), currentUserId, queryText);
+}
+
 export async function searchRegisteredUsers(
   currentUserId: string,
   queryText: string,
-  isFirebaseAuth: boolean
+  isFirebaseAuth: boolean,
+  options?: {
+    forceCloud?: boolean;
+    onPartial?: (users: FriendProfile[]) => void;
+  }
 ): Promise<FriendProfile[]> {
   const q = queryText.trim().toLowerCase().replace(/^@+/, '');
   const merged = new Map<string, FriendProfile>();
 
-  // 1. Shared local registered accounts on this browser
-  for (const u of Object.values(loadSharedUsers())) {
-    if (u.id && u.id !== currentUserId) {
-      merged.set(u.id, {
-        ...u,
-        status: computeFriendStatus(u.lastActiveAt, u.status),
-        profileTheme: normalizeProfileTheme(u.profileTheme)
-      });
-    }
+  // 1. Data lokal & cache memori instan (0 ms)
+  for (const u of getCachedRegisteredUsers(currentUserId, '')) {
+    merged.set(u.id, u);
+  }
+  if (merged.size > 0 && options?.onPartial) {
+    options.onPartial(filterAndSortUsers(merged.values(), currentUserId, q));
   }
 
-  // 2. Cloud Firestore directory (semua user Firebase yang terdaftar)
-  if (isFirebaseAuth) {
-    const cloudUsers = await listCloudRegisteredUsers(currentUserId);
-    if (cloudUsers) {
-      for (const cu of cloudUsers) {
-        const mapped = mapCloudUserToFriend(cu);
-        saveSharedUser(mapped);
-        merged.set(mapped.id, mapped);
-      }
-    }
-  }
+  const newlyFetched: FriendProfile[] = [];
 
-  // 3. Go Backend directory (jika tersedia)
-  try {
-    const res = await fetch(
-      `/api/friends/search?user_id=${encodeURIComponent(currentUserId)}&q=${encodeURIComponent(q)}`
-    );
-    if (res.ok) {
+  // 2. Jalankan relay backend & Cloud Firestore secara PARALEL (tidak saling tunggu)
+  const backendPromise = fetchWithTimeout(
+    `/api/friends/search?user_id=${encodeURIComponent(currentUserId)}&q=${encodeURIComponent(q)}`,
+    undefined,
+    1500
+  )
+    .then(async (res) => {
+      if (!res.ok) return;
       const json = await res.json().catch(() => null);
       if (json?.success && Array.isArray(json.data?.users)) {
         for (const raw of json.data.users) {
           const mapped = mapServerFriend(raw);
           if (mapped.id && mapped.id !== currentUserId) {
-            saveSharedUser(mapped);
-            merged.set(mapped.id, mapped);
+            inMemoryDirectoryCache.set(mapped.id, mapped);
+            newlyFetched.push(mapped);
+            merged.set(mapped.id, pickFresherUserProfile(merged.get(mapped.id), mapped));
           }
         }
+        options?.onPartial?.(filterAndSortUsers(merged.values(), currentUserId, q));
       }
-    }
-  } catch {
-    // ignore if backend not updated
+    })
+    .catch(() => {
+      // ignore if backend not available
+    });
+
+  const cloudPromise = isFirebaseAuth
+    ? withTimeout(listCloudRegisteredUsers(currentUserId, Boolean(options?.forceCloud)), 1500, null).then(
+        (cloudUsers) => {
+          if (!cloudUsers) return;
+          for (const cu of cloudUsers) {
+            const mapped = mapCloudUserToFriend(cu);
+            inMemoryDirectoryCache.set(mapped.id, mapped);
+            newlyFetched.push(mapped);
+            merged.set(mapped.id, pickFresherUserProfile(merged.get(mapped.id), mapped));
+          }
+        }
+      )
+    : Promise.resolve();
+
+  await Promise.all([backendPromise, cloudPromise]);
+
+  if (newlyFetched.length > 0) {
+    saveSharedUsersBatch(newlyFetched);
   }
 
-  const list = Array.from(merged.values()).filter((u) => {
-    if (!q) return true;
-    return (
-      u.username.toLowerCase().includes(q) ||
-      u.displayName.toLowerCase().includes(q) ||
-      (u.email && u.email.toLowerCase().includes(q))
-    );
-  });
-
-  return list.sort((a, b) => {
-    if (a.status !== b.status) return a.status === 'online' ? -1 : 1;
-    return b.stats.xp - a.stats.xp;
-  });
+  return filterAndSortUsers(merged.values(), currentUserId, q);
 }
 
 function pickFresherUserProfile(existing: FriendProfile | undefined, incoming: FriendProfile): FriendProfile {
@@ -719,13 +797,25 @@ export async function resolveFriendshipsSnapshot(
 
   let cloudOk = !isFirebaseAuth;
   let effectiveCloud = cloudRecords;
-  if (isFirebaseAuth && (forceFetchCloud || effectiveCloud === null)) {
-    const fetched = await withTimeout(fetchCloudFriendshipsOnce(currentUserId), 4000, null);
-    if (fetched !== null) {
-      effectiveCloud = fetched;
-      cloudOk = true;
-    }
-  } else if (effectiveCloud !== null) {
+
+  // Jalankan pengambilan Cloud Firestore dan Backend Relay secara PARALEL
+  const cloudFetchPromise =
+    isFirebaseAuth && (forceFetchCloud || effectiveCloud === null)
+      ? withTimeout(fetchCloudFriendshipsOnce(currentUserId), 1500, null)
+      : Promise.resolve(effectiveCloud);
+
+  const backendListPromise = fetchWithTimeout(
+    `/api/friends/list?user_id=${encodeURIComponent(currentUserId)}`,
+    undefined,
+    1500
+  )
+    .then(async (res) => (res.ok ? await res.json().catch(() => null) : null))
+    .catch(() => null);
+
+  const [fetchedCloud, backendJson] = await Promise.all([cloudFetchPromise, backendListPromise]);
+
+  if (fetchedCloud !== null) {
+    effectiveCloud = fetchedCloud;
     cloudOk = true;
   }
 
@@ -737,104 +827,105 @@ export async function resolveFriendshipsSnapshot(
     saveSharedFriendships(localMap);
   }
 
-  // Fetch peer profiles
-  const peerIds = Array.from(combined.values())
-    .map((r) => (r.fromUserId === currentUserId ? r.toUserId : r.fromUserId))
-    .filter(Boolean);
-
   const profilesById = new Map<string, FriendProfile>();
   const sharedUsers = loadSharedUsers();
-  for (const pid of peerIds) {
-    if (sharedUsers[pid]) {
-      profilesById.set(pid, {
-        ...sharedUsers[pid],
-        status: computeFriendStatus(sharedUsers[pid].lastActiveAt, sharedUsers[pid].status)
-      });
-    }
-  }
+  const newlyFetchedUsers: FriendProfile[] = [];
 
-  // Gunakan snapshot profil yang tertanam di dokumen friendship jika ada
   for (const rec of combined.values()) {
     const peerId = rec.fromUserId === currentUserId ? rec.toUserId : rec.fromUserId;
+    if (!peerId) continue;
+    if (sharedUsers[peerId] && !profilesById.has(peerId)) {
+      profilesById.set(peerId, {
+        ...sharedUsers[peerId],
+        status: computeFriendStatus(sharedUsers[peerId].lastActiveAt, sharedUsers[peerId].status)
+      });
+    }
     const embedded = rec.fromUserId === currentUserId ? rec.toProfile : rec.fromProfile;
     if (embedded && !profilesById.has(peerId)) {
-      profilesById.set(peerId, mapCloudUserToFriend(embedded));
+      const mapped = mapCloudUserToFriend(embedded);
+      profilesById.set(peerId, mapped);
+      newlyFetchedUsers.push(mapped);
     }
   }
 
-  if (isFirebaseAuth && peerIds.length > 0) {
-    const cloudProfiles = await withTimeout(fetchCloudUsersByIds(peerIds), 4000, {});
+  // Merge data dari backend / relay terlebih dahulu agar peer yang sudah ada tidak perlu lookup Firestore tambahan
+  if (backendJson?.success && backendJson.data) {
+    if (Array.isArray(backendJson.data.friends)) {
+      for (const raw of backendJson.data.friends) {
+        const p = mapServerFriend(raw);
+        newlyFetchedUsers.push(p);
+        profilesById.set(p.id, p);
+        const pairId = makeFriendshipPairId(currentUserId, p.id);
+        combined.set(pairId, {
+          id: pairId,
+          fromUserId: currentUserId,
+          toUserId: p.id,
+          participants: [currentUserId, p.id].sort(),
+          status: 'accepted',
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        });
+      }
+    }
+    if (Array.isArray(backendJson.data.incoming_requests)) {
+      for (const item of backendJson.data.incoming_requests) {
+        const p = mapServerFriend(item.user);
+        newlyFetchedUsers.push(p);
+        profilesById.set(p.id, p);
+        combined.set(item.pair_id, {
+          id: item.pair_id,
+          fromUserId: p.id,
+          toUserId: currentUserId,
+          participants: [currentUserId, p.id].sort(),
+          status: 'pending',
+          createdAt: Number(item.created_at) || Date.now(),
+          updatedAt: Date.now()
+        });
+      }
+    }
+    if (Array.isArray(backendJson.data.outgoing_requests)) {
+      for (const item of backendJson.data.outgoing_requests) {
+        const p = mapServerFriend(item.user);
+        newlyFetchedUsers.push(p);
+        profilesById.set(p.id, p);
+        combined.set(item.pair_id, {
+          id: item.pair_id,
+          fromUserId: currentUserId,
+          toUserId: p.id,
+          participants: [currentUserId, p.id].sort(),
+          status: 'pending',
+          createdAt: Number(item.created_at) || Date.now(),
+          updatedAt: Date.now()
+        });
+      }
+    }
+  }
+
+  // Hanya fetch Cloud profil untuk peerId yang belum punya profil sama sekali
+  const missingPeerIds = Array.from(
+    new Set(
+      Array.from(combined.values())
+        .map((r) => (r.fromUserId === currentUserId ? r.toUserId : r.fromUserId))
+        .filter((pid) => Boolean(pid) && !profilesById.has(pid))
+    )
+  );
+
+  if (isFirebaseAuth && missingPeerIds.length > 0) {
+    const cloudProfiles = await withTimeout(fetchCloudUsersByIds(missingPeerIds), 1500, {});
     for (const [pid, cu] of Object.entries(cloudProfiles)) {
       const mapped = mapCloudUserToFriend(cu);
-      saveSharedUser(mapped);
+      newlyFetchedUsers.push(mapped);
       profilesById.set(pid, mapped);
     }
   }
 
-  // Also check Go backend / Dev relay list
+  if (newlyFetchedUsers.length > 0) {
+    saveSharedUsersBatch(newlyFetchedUsers);
+  }
+
   const friends: FriendProfile[] = [];
   const incomingRequests: FriendRequestItem[] = [];
   const outgoingRequests: FriendRequestItem[] = [];
-
-  try {
-    const res = await fetch(`/api/friends/list?user_id=${encodeURIComponent(currentUserId)}`);
-    if (res.ok) {
-      const json = await res.json().catch(() => null);
-      if (json?.success && json.data) {
-        if (Array.isArray(json.data.friends)) {
-          for (const raw of json.data.friends) {
-            const p = mapServerFriend(raw);
-            saveSharedUser(p);
-            profilesById.set(p.id, p);
-            const pairId = makeFriendshipPairId(currentUserId, p.id);
-            combined.set(pairId, {
-              id: pairId,
-              fromUserId: currentUserId,
-              toUserId: p.id,
-              participants: [currentUserId, p.id].sort(),
-              status: 'accepted',
-              createdAt: Date.now(),
-              updatedAt: Date.now()
-            });
-          }
-        }
-        if (Array.isArray(json.data.incoming_requests)) {
-          for (const item of json.data.incoming_requests) {
-            const p = mapServerFriend(item.user);
-            saveSharedUser(p);
-            profilesById.set(p.id, p);
-            combined.set(item.pair_id, {
-              id: item.pair_id,
-              fromUserId: p.id,
-              toUserId: currentUserId,
-              participants: [currentUserId, p.id].sort(),
-              status: 'pending',
-              createdAt: Number(item.created_at) || Date.now(),
-              updatedAt: Date.now()
-            });
-          }
-        }
-        if (Array.isArray(json.data.outgoing_requests)) {
-          for (const item of json.data.outgoing_requests) {
-            const p = mapServerFriend(item.user);
-            saveSharedUser(p);
-            profilesById.set(p.id, p);
-            combined.set(item.pair_id, {
-              id: item.pair_id,
-              fromUserId: currentUserId,
-              toUserId: p.id,
-              participants: [currentUserId, p.id].sort(),
-              status: 'pending',
-              createdAt: Number(item.created_at) || Date.now(),
-              updatedAt: Date.now()
-            });
-          }
-        }
-      }
-    }
-  } catch {
-    // ignore backend unavailability
-  }
 
   for (const rec of combined.values()) {
     const peerId = rec.fromUserId === currentUserId ? rec.toUserId : rec.fromUserId;
@@ -919,30 +1010,23 @@ export async function sendRealFriendRequest(
   saveSharedFriendships(localMap);
   broadcastFriendsEvent('friend_request', { toUserId: targetUser.id, fromUserId });
 
-  let cloudSaved = false;
-  let cloudError: string | undefined;
-  if (isFirebaseAuth) {
-    const cloudRes = await withTimeout(
-      sendCloudFriendRequest(
-        fromUserId,
-        targetUser.id,
-        toCloudRecord(fromProfile),
-        toCloudRecord(targetUser)
-      ),
-      4000,
-      { status: null, error: 'timeout' }
-    );
-    if (cloudRes.status) {
-      status = cloudRes.status;
-      cloudSaved = true;
-    } else {
-      cloudError = cloudRes.error;
-    }
-  }
+  // Jalankan pengiriman ke Cloud Firestore dan Backend Relay (SSE push) secara PARALEL
+  const cloudPromise: Promise<{ status: 'accepted' | 'pending' | null; error?: string }> = isFirebaseAuth
+    ? withTimeout(
+        sendCloudFriendRequest(
+          fromUserId,
+          targetUser.id,
+          toCloudRecord(fromProfile),
+          toCloudRecord(targetUser)
+        ),
+        2000,
+        { status: null, error: 'timeout' }
+      )
+    : Promise.resolve({ status: null });
 
-  let backendSaved = false;
-  try {
-    const res = await fetch('/api/friends/add', {
+  const backendPromise = fetchWithTimeout(
+    '/api/friends/add',
+    {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -952,16 +1036,30 @@ export async function sendRealFriendRequest(
         from_profile: toRelayUserPayload(fromProfile),
         target_profile: toRelayUserPayload(targetUser)
       })
-    });
-    if (res.ok) {
-      backendSaved = true;
+    },
+    2000
+  )
+    .then(async (res) => {
+      if (!res.ok) return { ok: false, accepted: false };
       const json = await res.json().catch(() => null);
-      if (json?.data?.friendship?.status === 'accepted') {
-        status = 'accepted';
-      }
-    }
-  } catch {
-    // ignore if backend not updated
+      return { ok: true, accepted: json?.data?.friendship?.status === 'accepted' };
+    })
+    .catch(() => ({ ok: false, accepted: false }));
+
+  const [cloudRes, backendRes] = await Promise.all([cloudPromise, backendPromise]);
+
+  let cloudSaved = false;
+  let cloudError: string | undefined;
+  if (cloudRes.status) {
+    status = cloudRes.status;
+    cloudSaved = true;
+  } else {
+    cloudError = cloudRes.error;
+  }
+
+  const backendSaved = backendRes.ok;
+  if (backendRes.accepted) {
+    status = 'accepted';
   }
 
   return { status, cloudSaved, backendSaved, cloudError };
@@ -985,19 +1083,21 @@ export async function respondRealFriendRequest(
   }
   broadcastFriendsEvent('friends_update', { pairId, action });
 
-  if (isFirebaseAuth) {
-    await withTimeout(respondCloudFriendRequest(pairId, action), 4000, false);
-  }
+  const cloudPromise = isFirebaseAuth
+    ? withTimeout(respondCloudFriendRequest(pairId, action), 1500, false)
+    : Promise.resolve(false);
 
-  try {
-    await fetch('/api/friends/respond', {
+  const backendPromise = fetchWithTimeout(
+    '/api/friends/respond',
+    {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: currentUserId, pair_id: pairId, action })
-    });
-  } catch {
-    // ignore
-  }
+    },
+    1500
+  ).catch(() => null);
+
+  await Promise.all([cloudPromise, backendPromise]);
 }
 
 export function subscribeFriendshipsRealtime(

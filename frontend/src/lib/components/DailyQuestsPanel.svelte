@@ -205,13 +205,13 @@
       </div>
     {/if}
 
-    <!-- ================= KARTU UTAMA MISI HARIAN (GAYA DUOLINGO) ================= -->
-    <div class="bg-[#131f24] border-2 border-[#253740] border-b-4 rounded-2xl p-5 sm:p-6 text-white space-y-5 shadow-sm">
+    <!-- ================= KARTU UTAMA MISI HARIAN (TANTANGAN KODE) ================= -->
+    <div class="duo-card p-5 sm:p-6 bg-white space-y-5">
       <div class="flex items-center justify-between">
-        <span class="text-xs sm:text-sm font-black tracking-wider uppercase text-[#8ba1ac]">
+        <span class="text-xs sm:text-sm font-black tracking-wider uppercase text-gray-400">
           MISI HARIAN • TANTANGAN KODE
         </span>
-        <span class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black text-[#8ba1ac]">
+        <span class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black text-gray-400">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
             <circle cx="12" cy="12" r="9" />
             <path stroke-linecap="round" d="M12 7v5l3 2" />
@@ -228,40 +228,40 @@
           <div class="flex items-center justify-between gap-4">
             <div class="flex-1 min-w-0 space-y-2">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <h3 class="text-base sm:text-lg font-black text-white leading-snug">
+                <h3 class="text-base sm:text-lg font-black text-gray-800 leading-snug">
                   {quest.title}
                 </h3>
                 <span
-                  class="px-2 py-0.5 rounded-full text-[10px] font-black {quest.reward.energy
-                    ? 'bg-amber-400/20 text-amber-300'
+                  class="px-2.5 py-0.5 rounded-full text-[10px] font-black {quest.reward.energy
+                    ? 'bg-amber-100 text-amber-700'
                     : quest.reward.hearts
-                      ? 'bg-rose-400/20 text-rose-300'
-                      : 'bg-sky-400/20 text-sky-300'}"
+                      ? 'bg-rose-100 text-rose-600'
+                      : 'bg-sky-100 text-[#1899d6]'}"
                 >
                   {formatRewardParts(quest.reward).join(' • ')}
                 </span>
               </div>
 
-              <!-- Progress Pill Bar (seperti gambar) -->
-              <div class="relative w-full h-6 bg-[#37464f] rounded-full overflow-hidden">
+              <!-- Progress Pill Bar dengan angka di tengah -->
+              <div class="relative w-full h-6 bg-gray-200 rounded-full overflow-hidden">
                 <div
                   class="h-full {barColorForVariant(variant, quest.isCompleted)} rounded-full transition-all duration-300"
                   style="width: {pct}%"
                 ></div>
-                <span class="absolute inset-0 flex items-center justify-center text-xs font-black text-[#dce6eb] tabular-nums">
+                <span class="absolute inset-0 flex items-center justify-center text-xs font-black tabular-nums {pct >= 55 ? 'text-white' : 'text-gray-600'}">
                   {quest.progress} / {quest.target}
                 </span>
               </div>
 
               <div class="flex items-center justify-between gap-2 pt-0.5">
-                <p class="text-[11px] font-bold text-[#8ba1ac] truncate">{quest.description}</p>
+                <p class="text-[11px] font-bold text-gray-400 truncate">{quest.description}</p>
                 {#if quest.isClaimed}
-                  <span class="text-[11px] font-black text-[#58cc02] shrink-0">Diklaim ✓</span>
+                  <span class="text-[11px] font-black text-[#58a700] shrink-0">Diklaim ✓</span>
                 {:else if readyToClaim}
                   <button
                     type="button"
                     onclick={() => handleClaimQuest(quest)}
-                    class="px-3 py-1 rounded-xl bg-[#58cc02] hover:bg-[#61e002] text-white text-[11px] font-black uppercase cursor-pointer shrink-0"
+                    class="duo-btn duo-green px-3 py-1 text-[11px] shrink-0"
                   >
                     Klaim Hadiah
                   </button>
@@ -269,7 +269,7 @@
                   <button
                     type="button"
                     onclick={() => handleChestOrRowAction(quest)}
-                    class="px-3 py-1 rounded-xl bg-[#1f323b] hover:bg-[#2a424d] border border-[#37464f] text-[#56c8ff] text-[11px] font-black uppercase cursor-pointer shrink-0"
+                    class="duo-btn duo-blue px-3 py-1 text-[11px] shrink-0"
                   >
                     Mulai →
                   </button>
@@ -300,12 +300,12 @@
     </div>
 
     <!-- ================= KARTU TARGET AKTIVITAS & PETI BONUS ================= -->
-    <div class="bg-[#131f24] border-2 border-[#253740] border-b-4 rounded-2xl p-5 sm:p-6 text-white space-y-5 shadow-sm">
+    <div class="duo-card p-5 sm:p-6 bg-white space-y-5">
       <div class="flex items-center justify-between">
-        <span class="text-xs sm:text-sm font-black tracking-wider uppercase text-[#8ba1ac]">
+        <span class="text-xs sm:text-sm font-black tracking-wider uppercase text-gray-400">
           TARGET BELAJAR HARIAN
         </span>
-        <span class="text-xs font-black text-[#58cc02]">
+        <span class="text-xs font-black text-[#58a700]">
           {claimedCount} / {DAILY_BONUS_CHEST_REQUIRED_CLAIMS} Peti Bonus
         </span>
       </div>
@@ -318,33 +318,33 @@
           <div class="flex items-center justify-between gap-4">
             <div class="flex-1 min-w-0 space-y-2">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <h3 class="text-base sm:text-lg font-black text-white leading-snug">
+                <h3 class="text-base sm:text-lg font-black text-gray-800 leading-snug">
                   {quest.title}
                 </h3>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#22343d] text-[#ffd900]">
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-700">
                   {formatRewardParts(quest.reward).join(' • ')}
                 </span>
               </div>
 
-              <div class="relative w-full h-6 bg-[#37464f] rounded-full overflow-hidden">
+              <div class="relative w-full h-6 bg-gray-200 rounded-full overflow-hidden">
                 <div
                   class="h-full {barColorForVariant(variant, quest.isCompleted)} rounded-full transition-all duration-300"
                   style="width: {pct}%"
                 ></div>
-                <span class="absolute inset-0 flex items-center justify-center text-xs font-black text-[#dce6eb] tabular-nums">
+                <span class="absolute inset-0 flex items-center justify-center text-xs font-black tabular-nums {pct >= 55 ? 'text-white' : 'text-gray-600'}">
                   {quest.progress} / {quest.target}
                 </span>
               </div>
 
               <div class="flex items-center justify-between gap-2 pt-0.5">
-                <p class="text-[11px] font-bold text-[#8ba1ac] truncate">{quest.description}</p>
+                <p class="text-[11px] font-bold text-gray-400 truncate">{quest.description}</p>
                 {#if quest.isClaimed}
-                  <span class="text-[11px] font-black text-[#58cc02] shrink-0">Diklaim ✓</span>
+                  <span class="text-[11px] font-black text-[#58a700] shrink-0">Diklaim ✓</span>
                 {:else if readyToClaim}
                   <button
                     type="button"
                     onclick={() => handleClaimQuest(quest)}
-                    class="px-3 py-1 rounded-xl bg-[#58cc02] hover:bg-[#61e002] text-white text-[11px] font-black uppercase cursor-pointer shrink-0"
+                    class="duo-btn duo-green px-3 py-1 text-[11px] shrink-0"
                   >
                     Klaim Hadiah
                   </button>
@@ -352,7 +352,7 @@
                   <button
                     type="button"
                     onclick={() => handleChestOrRowAction(quest)}
-                    class="px-3 py-1 rounded-xl bg-[#1f323b] hover:bg-[#2a424d] border border-[#37464f] text-[#56c8ff] text-[11px] font-black uppercase cursor-pointer shrink-0"
+                    class="duo-btn duo-outline px-3 py-1 text-[11px] bg-white! shrink-0"
                   >
                     {quest.actionTarget === 'workspace' ? 'Bedah Kode →' : 'Belajar →'}
                   </button>
@@ -377,20 +377,20 @@
       </div>
 
       <!-- Peti Bonus Gabungan -->
-      <div class="pt-4 border-t border-[#253740] flex items-center justify-between gap-4">
+      <div class="pt-4 border-t-2 border-gray-100 flex items-center justify-between gap-4">
         <div class="flex-1 min-w-0 space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <h4 class="text-sm sm:text-base font-black text-[#ffd900]">Peti Bonus Harian</h4>
-            <span class="text-[10px] font-black text-[#8ba1ac]">
+            <h4 class="text-sm sm:text-base font-black text-amber-600">Peti Bonus Harian</h4>
+            <span class="text-[10px] font-black text-gray-500">
               +3 Batre • +2 Nyawa • +80 EXP
             </span>
           </div>
-          <div class="relative w-full h-6 bg-[#37464f] rounded-full overflow-hidden">
+          <div class="relative w-full h-6 bg-gray-200 rounded-full overflow-hidden">
             <div
               class="h-full bg-[#ffc800] rounded-full transition-all duration-300"
               style="width: {Math.min(100, Math.round((claimedCount / DAILY_BONUS_CHEST_REQUIRED_CLAIMS) * 100))}%"
             ></div>
-            <span class="absolute inset-0 flex items-center justify-center text-xs font-black text-[#dce6eb] tabular-nums">
+            <span class="absolute inset-0 flex items-center justify-center text-xs font-black tabular-nums text-gray-700">
               {Math.min(claimedCount, DAILY_BONUS_CHEST_REQUIRED_CLAIMS)} / {DAILY_BONUS_CHEST_REQUIRED_CLAIMS} Misi
             </span>
           </div>

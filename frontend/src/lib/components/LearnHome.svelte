@@ -1256,12 +1256,12 @@
       </button>
     </div>
 
-    <!-- Card 2: Misi Harian (Gaya Duolingo sesuai gambar referensi) -->
-    <div class="bg-[#131f24] border-2 border-[#253740] border-b-4 rounded-2xl p-5 text-white">
+    <!-- Card 2: Misi Harian (Tema aplikasi terang dengan tata letak Peti Misi Harian) -->
+    <div class="duo-card p-5 bg-white">
       <div class="flex items-center justify-between mb-4">
-        <span class="text-xs font-black tracking-wider uppercase text-[#8ba1ac]">MISI HARIAN</span>
+        <span class="text-xs font-black tracking-wider uppercase text-gray-400">MISI HARIAN</span>
         <div class="flex items-center gap-3">
-          <span class="inline-flex items-center gap-1 text-xs font-black text-[#8ba1ac]">
+          <span class="inline-flex items-center gap-1 text-xs font-black text-gray-400">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
               <circle cx="12" cy="12" r="9" />
               <path stroke-linecap="round" d="M12 7v5l3 2" />
@@ -1295,14 +1295,14 @@
           >
             <div class="flex-1 min-w-0 space-y-1.5">
               <div class="flex items-center justify-between gap-1.5">
-                <p class="text-sm font-black text-white truncate group-hover:text-[#56c8ff] transition-colors">
+                <p class="text-sm font-black text-gray-800 truncate group-hover:text-[#1899d6] transition-colors">
                   {quest.title}
                 </p>
-                <span class="text-[10px] font-black text-[#ffd900] shrink-0">
+                <span class="text-[10px] font-black text-amber-600 shrink-0">
                   {formatRewardParts(quest.reward)[0]}
                 </span>
               </div>
-              <div class="relative w-full h-5 bg-[#37464f] rounded-full overflow-hidden">
+              <div class="relative w-full h-5 bg-gray-200 rounded-full overflow-hidden">
                 <div
                   class="h-full {quest.isCompleted
                     ? 'bg-[#58cc02]'
@@ -1313,7 +1313,7 @@
                         : 'bg-[#1cb0f6]'} rounded-full transition-all"
                   style="width: {pct}%"
                 ></div>
-                <span class="absolute inset-0 flex items-center justify-center text-[11px] font-black text-[#dce6eb]">
+                <span class="absolute inset-0 flex items-center justify-center text-[11px] font-black {pct >= 55 ? 'text-white' : 'text-gray-600'}">
                   {quest.isClaimed ? 'Diklaim ✓' : readyToClaim ? 'Klaim!' : `${quest.progress} / ${quest.target}`}
                 </span>
               </div>
@@ -1331,7 +1331,7 @@
       <button
         type="button"
         onclick={() => (activeTab = 'quests')}
-        class="w-full mt-4 py-2 rounded-xl bg-[#1f323b] hover:bg-[#2a424d] border border-[#37464f] text-xs font-black uppercase tracking-wide text-[#56c8ff] transition-colors cursor-pointer"
+        class="duo-btn duo-outline w-full py-2 text-xs mt-4 bg-white!"
       >
         {claimableQuestsCount > 0 ? `Klaim ${claimableQuestsCount} Hadiah Misi!` : 'Buka Menu Misi Harian'}
       </button>

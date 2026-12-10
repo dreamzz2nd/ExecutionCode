@@ -46,7 +46,7 @@
     aria-hidden="true"
   >
     <!-- Bayangan dasar -->
-    <ellipse cx="32" cy="51" rx="24" ry="4" fill="#0b1317" opacity="0.45" />
+    <ellipse cx="32" cy="51" rx="24" ry="4" fill="#94a3b8" opacity="0.32" />
 
     <!-- Badan Peti -->
     <path
@@ -105,7 +105,7 @@
   </svg>
 
   {#if isOpen}
-    <span class="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#58cc02] border-2 border-[#131f24] text-white flex items-center justify-center text-[10px] font-black">
+    <span class="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#58cc02] border-2 border-white text-white flex items-center justify-center text-[10px] font-black shadow-xs">
       ✓
     </span>
   {/if}

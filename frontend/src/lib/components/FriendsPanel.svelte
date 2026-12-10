@@ -799,14 +799,14 @@
       class="relative z-10 w-full max-w-sm rounded-3xl overflow-hidden bg-white border-2 border-gray-200 border-b-4 shadow-xl animate-pop"
     >
       <!-- Banner Atas Profil -->
-      <div class="relative px-5 pt-5 pb-10 {mp.status === 'online' ? 'bg-linear-to-r from-[#131f24] via-[#1c333d] to-[#1899d6]' : 'bg-linear-to-r from-[#1f2937] to-[#4b5563]'} text-white">
+      <div class="relative px-5 pt-5 pb-10 {mp.status === 'online' ? 'bg-linear-to-r from-[#58cc02] to-[#1cb0f6]' : 'bg-linear-to-r from-gray-400 to-gray-500'} text-white">
         <div class="flex items-center justify-between">
           <span
             class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase {mp.status === 'online'
-              ? 'bg-[#58cc02] text-white'
-              : 'bg-white/20 text-gray-200'}"
+              ? 'bg-white text-[#58a700]'
+              : 'bg-white/25 text-white'}"
           >
-            <span class="w-1.5 h-1.5 rounded-full {mp.status === 'online' ? 'bg-white animate-pulse' : 'bg-gray-300'}"></span>
+            <span class="w-1.5 h-1.5 rounded-full {mp.status === 'online' ? 'bg-[#58cc02] animate-pulse' : 'bg-gray-200'}"></span>
             {mp.status === 'online' ? 'Online' : 'Offline'}
           </span>
 
@@ -814,13 +814,13 @@
             type="button"
             onclick={() => (miniProfileFriend = null)}
             aria-label="Tutup profil singkat"
-            class="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 text-white font-black text-sm flex items-center justify-center cursor-pointer"
+            class="w-7 h-7 rounded-full bg-white/20 hover:bg-white/30 text-white font-black text-sm flex items-center justify-center cursor-pointer"
           >
             ✕
           </button>
         </div>
 
-        <p class="mt-2 text-[11px] font-black uppercase tracking-wider text-amber-300">
+        <p class="mt-2 text-[11px] font-black uppercase tracking-wider text-white/90">
           {mp.stats.rankTitle}
         </p>
       </div>

@@ -29,12 +29,7 @@
       <span class="font-black text-3xl text-[#58cc02] tracking-tight">excode</span>
     </div>
 
-    <button
-      onclick={onOpenRepoModal}
-      class="text-xs font-black uppercase tracking-wider text-gray-400 hover:text-gray-600 transition-colors cursor-pointer"
-    >
-      JS • PHP • PYTHON • GITHUB
-    </button>
+
   </header>
 
   <!-- Centered 2-Column Hero -->

@@ -5,6 +5,8 @@
   import iconChecklist from '../../assets/icons/icon-4-checklist.png';
   import iconMountain from '../../assets/icons/icon-5-mountain.png';
   import iconProfile from '../../assets/icons/icon-6-profile.png';
+  import iconFriends from '../../assets/icons/icon-7-friends.png';
+  import iconAdmin from '../../assets/icons/icon-8-admin.png';
   import ImportRepoPanel from './ImportRepoPanel.svelte';
   import WorkspaceHub from './WorkspaceHub.svelte';
   import AdminDashboard from './AdminDashboard.svelte';
@@ -352,11 +354,7 @@
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
         <span class="flex items-center gap-4 min-w-0">
-          <span class="w-8 h-8 rounded-xl bg-emerald-100 text-[#58a700] flex items-center justify-center shrink-0">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a4 4 0 0 0-4-4h-1m-4 6H2v-2a4 4 0 0 1 4-4h7a4 4 0 0 1 4 4v2zm-4-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm7 2a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" />
-            </svg>
-          </span>
+          <img src={iconFriends} alt="" class="w-8 h-8 object-contain shrink-0" />
           <span>Teman</span>
         </span>
         {#if unreadFriendMessages > 0}
@@ -380,14 +378,10 @@
         <button
           onclick={() => (activeTab = 'admin')}
           class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'admin'
-            ? 'bg-purple-50 border-purple-300 text-purple-700'
+            ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
             : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
         >
-          <span class="w-8 h-8 rounded-xl bg-purple-100 text-purple-600 flex items-center justify-center shrink-0">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z" />
-            </svg>
-          </span>
+          <img src={iconAdmin} alt="" class="w-8 h-8 object-contain shrink-0" />
           <span>Admin</span>
         </button>
       {/if}
@@ -1359,11 +1353,7 @@
       {/if}
     </button>
     <button onclick={() => (activeTab = 'friends')} class="relative flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'friends' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
-      <span class="w-6 h-6 rounded-lg bg-emerald-50 text-[#58a700] flex items-center justify-center">
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a4 4 0 0 0-4-4h-1m-4 6H2v-2a4 4 0 0 1 4-4h7a4 4 0 0 1 4 4v2zm-4-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8z" />
-        </svg>
-      </span>
+      <img src={iconFriends} alt="" class="w-6 h-6 object-contain" />
       <span>Teman</span>
       {#if unreadFriendMessages > 0}
         <span class="absolute -top-0.5 right-0 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black leading-tight">

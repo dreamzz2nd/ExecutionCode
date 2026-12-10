@@ -669,7 +669,7 @@ export async function searchRegisteredUsers(
     });
 
   const cloudPromise = isFirebaseAuth
-    ? withTimeout(listCloudRegisteredUsers(currentUserId, Boolean(options?.forceCloud)), 1500, null).then(
+    ? withTimeout(listCloudRegisteredUsers(currentUserId, Boolean(options?.forceCloud)), 4000, null).then(
         (cloudUsers) => {
           if (!cloudUsers) return;
           for (const cu of cloudUsers) {
@@ -801,7 +801,7 @@ export async function resolveFriendshipsSnapshot(
   // Jalankan pengambilan Cloud Firestore dan Backend Relay secara PARALEL
   const cloudFetchPromise =
     isFirebaseAuth && (forceFetchCloud || effectiveCloud === null)
-      ? withTimeout(fetchCloudFriendshipsOnce(currentUserId), 1500, null)
+      ? withTimeout(fetchCloudFriendshipsOnce(currentUserId), 5000, null)
       : Promise.resolve(effectiveCloud);
 
   const backendListPromise = fetchWithTimeout(
@@ -911,7 +911,7 @@ export async function resolveFriendshipsSnapshot(
   );
 
   if (isFirebaseAuth && missingPeerIds.length > 0) {
-    const cloudProfiles = await withTimeout(fetchCloudUsersByIds(missingPeerIds), 1500, {});
+    const cloudProfiles = await withTimeout(fetchCloudUsersByIds(missingPeerIds), 4000, {});
     for (const [pid, cu] of Object.entries(cloudProfiles)) {
       const mapped = mapCloudUserToFriend(cu);
       newlyFetchedUsers.push(mapped);

@@ -76,6 +76,7 @@
     onChangeTrackLang: (langId: LanguageId) => void;
     onAnswerOutcome: (correct: boolean, isWarmupUnit1: boolean) => void;
     onRestoreHearts: () => void;
+    onRestoreEnergy?: () => void;
     onUseEnergyForHearts: () => boolean;
     onCompleteDailyChallenge: (questId: string, passed: boolean) => void;
     onClaimQuestReward: (questId: string, reward: DailyQuestReward) => void;
@@ -129,6 +130,7 @@
     onChangeTrackLang,
     onAnswerOutcome,
     onRestoreHearts,
+    onRestoreEnergy,
     onUseEnergyForHearts,
     onCompleteDailyChallenge,
     onClaimQuestReward,
@@ -250,23 +252,34 @@
   });
 
   const primaryAccount = $derived.by(() => {
+    const customNick = onboardingProfile?.nickname?.trim() || '';
+    const customAvatar =
+      onboardingProfile?.avatarMode === 'upload' && onboardingProfile?.avatarUrl
+        ? onboardingProfile.avatarUrl
+        : onboardingProfile?.avatarMode === 'default'
+          ? ''
+          : null;
+
     if (appUser) {
       return {
-        name: appUser.displayName,
+        name: customNick || appUser.displayName,
         subLabel:
           appUser.provider === 'google'
             ? appUser.email || 'Akun Google'
             : githubUser
               ? `@${githubUser.login}`
               : 'Akun GitHub',
-        avatar: appUser.photoURL || (appUser.provider === 'github' ? githubUser?.avatar_url : '') || ''
+        avatar:
+          customAvatar !== null
+            ? customAvatar
+            : appUser.photoURL || (appUser.provider === 'github' ? githubUser?.avatar_url : '') || ''
       };
     }
     if (githubUser) {
       return {
-        name: `@${githubUser.login}`,
+        name: customNick || `@${githubUser.login}`,
         subLabel: 'Akun GitHub',
-        avatar: githubUser.avatar_url || ''
+        avatar: customAvatar !== null ? customAvatar : githubUser.avatar_url || ''
       };
     }
     return null;
@@ -445,7 +458,7 @@
   </div>
 
   <!-- ================= CENTER MAIN CONTENT ================= -->
-  <main class="flex-1 min-w-0 px-4 sm:px-8 py-6 flex justify-center">
+  <main class="flex-1 min-w-0 px-4 sm:px-8 {activeTab === 'learn' && activePathLesson ? 'py-3' : 'py-6'} flex justify-center">
     <div class="w-full {activeTab === 'workspace' ? (isImportRepoView ? 'max-w-[760px]' : 'max-w-5xl') : activeTab === 'admin' || activeTab === 'friends' ? 'max-w-5xl' : activeTab === 'quests' ? 'max-w-2xl' : activeTab === 'learn' && activePathLesson ? 'max-w-3xl' : 'max-w-[580px]'}">
       {#if activeTab === 'learn'}
         {#if activePathLesson}
@@ -456,6 +469,7 @@
             {energy}
             {onAnswerOutcome}
             {onRestoreHearts}
+            {onRestoreEnergy}
             {onUseEnergyForHearts}
             onComplete={(result) => {
               const finishedLesson = activePathLesson!;
@@ -1143,6 +1157,12 @@
 
             {#if onboardingProfile}
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                {#if onboardingProfile.nickname}
+                  <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-200 sm:col-span-2">
+                    <p class="text-[10px] font-black uppercase text-gray-400">Nickname Profil</p>
+                    <p class="font-black text-gray-800 mt-0.5">{onboardingProfile.nickname}</p>
+                  </div>
+                {/if}
                 <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-200">
                   <p class="text-[10px] font-black uppercase text-gray-400">Pengalaman</p>
                   <p class="font-black text-gray-700 mt-0.5">{getExperienceLabel(onboardingProfile.experienceLevel)}</p>
@@ -1220,21 +1240,21 @@
       </div>
     </div>
 
-    <!-- Card 1: Hubungkan GitHub (menampilkan avatar GitHub khusus integrasi GitHub) -->
+    <!-- Card 1: Hubungkan GitHub (menampilkan sapaan & foto dari profil singkat) -->
     <div class="duo-card p-5">
       <h3 class="font-black text-base text-gray-800 mb-3">
-        {githubUser ? 'Akun GitHub Terhubung!' : appUser ? `Halo, ${appUser.displayName}!` : 'Import Repo GitHub!'}
+        {githubUser ? 'Akun GitHub Terhubung!' : primaryAccount ? `Halo, ${primaryAccount.name}!` : 'Import Repo GitHub!'}
       </h3>
       <div class="flex items-center gap-4 mb-4">
         {#if githubUser}
-          <UserAvatar src={githubUser.avatar_url} alt={githubUser.login} sizeClass="w-12 h-12" borderClass="border-2 border-[#58cc02]" />
+          <UserAvatar src={primaryAccount?.avatar ?? githubUser.avatar_url} alt={primaryAccount?.name || githubUser.login} sizeClass="w-12 h-12" borderClass="border-2 border-[#58cc02]" />
           <p class="text-xs font-bold text-gray-500 leading-relaxed">
             GitHub aktif sebagai <span class="text-gray-800 font-black">@{githubUser.login}</span>. Pilih repo Public atau Private untuk langsung dibedah!
           </p>
         {:else if appUser}
-          <UserAvatar src={appUser.photoURL} alt={appUser.displayName} sizeClass="w-12 h-12" borderClass="border-2 border-[#1cb0f6]" />
+          <UserAvatar src={primaryAccount?.avatar ?? ''} alt={primaryAccount?.name || appUser.displayName} sizeClass="w-12 h-12" borderClass="border-2 border-[#1cb0f6]" />
           <p class="text-xs font-bold text-gray-500 leading-relaxed">
-            Login Google aktif (<span class="text-gray-800 font-black">{appUser.email || appUser.displayName}</span>). Hubungkan GitHub untuk import repo Public & Private!
+            Login Google aktif (<span class="text-gray-800 font-black">{primaryAccount?.name || appUser.displayName}</span>). Hubungkan GitHub untuk import repo Public & Private!
           </p>
         {:else}
           <div class="w-12 h-12 rounded-2xl bg-gray-900 text-white flex items-center justify-center shrink-0">

@@ -830,7 +830,8 @@
     };
   }
 
-  function handlePathAnswerOutcome(correct: boolean, isWarmupUnit1: boolean) {
+  function handlePathAnswerOutcome(correct: boolean, _isWarmupUnit1: boolean) {
+    energy = Math.max(0, energy - 1);
     if (correct) {
       correctQuizzes += 1;
       const norm = normalizeDailyActivityStats(dailyStats);
@@ -838,7 +839,7 @@
         ...norm,
         correctQuizzesToday: norm.correctQuizzesToday + 1
       };
-    } else if (!isWarmupUnit1) {
+    } else {
       hearts = Math.max(0, hearts - 1);
     }
   }
@@ -1371,7 +1372,7 @@
 
     const unsubscribe = subscribeAuthState((user) => {
       appUser = user;
-      if (user && activeView === 'landing') {
+      if (user && activeView === 'landing' && !landingAuthLoading) {
         activeView = 'home';
       }
     });
@@ -1710,6 +1711,7 @@
 {:else if activeView === 'onboarding'}
   <OnboardingWizard
     userName={appUser?.displayName || (githubUser ? `@${githubUser.login}` : appUser?.email?.split('@')[0] || '')}
+    googlePhotoUrl={appUser?.provider === 'google' ? appUser.photoURL : ''}
     initialProfile={onboardingProfile}
     onComplete={handleCompleteOnboarding}
     onCancel={canCancelOnboarding ? () => {
@@ -1744,6 +1746,7 @@
     onChangeTrackLang={(langId) => (activeTrackLang = langId)}
     onAnswerOutcome={handlePathAnswerOutcome}
     onRestoreHearts={() => (hearts = 5)}
+    onRestoreEnergy={() => (energy = 5)}
     onUseEnergyForHearts={handleUseEnergyForHearts}
     onCompleteDailyChallenge={handleCompleteDailyChallenge}
     onClaimQuestReward={handleClaimQuestReward}

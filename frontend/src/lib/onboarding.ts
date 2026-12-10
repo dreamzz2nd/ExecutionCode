@@ -8,12 +8,17 @@ export type ExplanationStyle =
   | 'teknis_ringkas'
   | 'contoh_nyata';
 
+export type AvatarMode = 'default' | 'google' | 'upload';
+
 export interface UserOnboardingProfile {
   experienceLevel: ExperienceLevel;
   usedLanguages: string[];
   favoriteLanguage: LanguageId;
   mainGoal: LearningGoal;
   explanationStyle: ExplanationStyle;
+  nickname?: string;
+  avatarMode?: AvatarMode;
+  avatarUrl?: string;
   completedAt: number;
 }
 

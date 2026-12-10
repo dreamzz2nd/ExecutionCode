@@ -12,6 +12,7 @@
     exitLabel?: string;
     onAnswerOutcome: (correct: boolean, isWarmupUnit1: boolean) => void;
     onRestoreHearts: () => void;
+    onRestoreEnergy?: () => void;
     onUseEnergyForHearts?: () => boolean;
     onComplete: (result: { passed: boolean; correctCount: number; totalCount: number; xpEarned: number }) => void;
     onExit: () => void;
@@ -25,6 +26,7 @@
     exitLabel = 'Peta Belajar',
     onAnswerOutcome,
     onRestoreHearts,
+    onRestoreEnergy,
     onUseEnergyForHearts,
     onComplete,
     onExit
@@ -86,8 +88,19 @@
 
   const isBugHuntMode = $derived(currentQ?.kind === 'bug-hunt');
 
+  const DEFAULT_CORRECT_XP = 45;
+
+  const earnedXp = $derived.by(() => {
+    const total = questions.length;
+    if (total <= 0 || correctCount <= 0) return 0;
+    const wrongCount = Math.max(0, total - correctCount);
+    const multiplier = Math.max(0, 1 - wrongCount * 0.05);
+    return Math.round(DEFAULT_CORRECT_XP * multiplier);
+  });
+
   const canCheck = $derived.by(() => {
     if (!currentQ || checkStatus !== 'idle') return false;
+    if (energy <= 0 || hearts <= 0) return false;
     if (isBugHuntMode) return selectedBugTarget !== null;
     return selectedOptionIdx !== null;
   });
@@ -162,12 +175,15 @@
   }
 
   function handleRetrySession() {
-    if (!isWarmupUnit1 && hearts <= 0) {
+    if (hearts <= 0) {
       if (energy > 0 && onUseEnergyForHearts) {
         onUseEnergyForHearts();
       } else {
         onRestoreHearts();
       }
+    }
+    if (energy <= 0 && onRestoreEnergy) {
+      onRestoreEnergy();
     }
     phase = materialData ? 'material' : 'quiz';
     currentIdx = 0;
@@ -182,19 +198,19 @@
       passed: passedSession,
       correctCount,
       totalCount: questions.length,
-      xpEarned: passedSession ? lesson.xpReward : Math.max(5, correctCount * 10)
+      xpEarned: earnedXp
     });
   }
 </script>
 
-<div class="w-full space-y-5">
+<div class="w-full space-y-2.5">
   <!-- ================= TOP INLINE HEADER ================= -->
-  <div class="duo-card p-4 bg-white flex flex-wrap items-center justify-between gap-3">
-    <div class="flex items-center gap-3 min-w-0">
+  <div class="duo-card px-3.5 py-2.5 bg-white flex flex-wrap items-center justify-between gap-2.5">
+    <div class="flex items-center gap-2.5 min-w-0">
       <button
         type="button"
         onclick={onExit}
-        class="duo-btn duo-outline px-3 py-1.5 text-xs gap-1 bg-white! shrink-0"
+        class="duo-btn duo-outline px-2.5 py-1 text-[11px] gap-1 bg-white! shrink-0"
       >
         <span>←</span>
         <span>{exitLabel}</span>
@@ -206,12 +222,12 @@
             ? `Tes Lompat • ${languageLabel}`
             : `Unit ${lesson.unit ?? 2} • ${languageLabel}`}
         </p>
-        <h2 class="text-sm font-black text-gray-800 truncate">{lesson.title}</h2>
+        <h2 class="text-xs sm:text-sm font-black text-gray-800 truncate">{lesson.title}</h2>
       </div>
     </div>
 
-    <div class="flex items-center gap-3 flex-1 min-w-[190px] max-w-sm">
-      <div class="flex-1 h-3 bg-gray-200 rounded-full overflow-hidden p-0.5">
+    <div class="flex items-center gap-2.5 flex-1 min-w-[180px] max-w-sm">
+      <div class="flex-1 h-2.5 bg-gray-200 rounded-full overflow-hidden p-0.5">
         <div
           class="h-full {isWarmupUnit1 ? 'bg-[#58cc02]' : 'bg-[#1cb0f6]'} rounded-full transition-all duration-300 relative"
           style="width: {progressPercent}%"
@@ -220,7 +236,7 @@
         </div>
       </div>
 
-      <span class="text-xs font-black text-gray-400 tabular-nums shrink-0">
+      <span class="text-[11px] font-black text-gray-400 tabular-nums shrink-0">
         {#if phase === 'material'}
           Materi
         {:else if phase === 'summary'}
@@ -230,32 +246,37 @@
         {/if}
       </span>
 
-      {#if !isWarmupUnit1}
-        <div class="flex items-center gap-1 font-black text-xs text-red-500 shrink-0" title="Nyawa tersisa">
-          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
-          </svg>
-          <span>{hearts}</span>
-        </div>
-      {/if}
+      <div class="flex items-center gap-1 font-black text-xs text-amber-500 shrink-0" title="Batre Energi tersisa">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M16 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2zm4 3v4h1a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-1zm-9.5-1.5L7.5 13H10l-.5 3.5 3-4.5H10l.5-3.5z" />
+        </svg>
+        <span>{energy}</span>
+      </div>
+
+      <div class="flex items-center gap-1 font-black text-xs text-red-500 shrink-0" title="Nyawa tersisa">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+        </svg>
+        <span>{hearts}</span>
+      </div>
     </div>
   </div>
 
   {#if phase === 'material' && materialData}
     <!-- ================= FASE 1: MATERI PEMBELAJARAN ================= -->
-    <div class="duo-card p-5 sm:p-6 bg-white space-y-5 animate-pop">
-      <div class="flex items-start gap-4">
-        <div class="w-16 h-16 rounded-2xl bg-amber-50 border-2 border-amber-200 border-b-4 flex items-center justify-center p-1.5 shrink-0">
+    <div class="duo-card p-4 bg-white space-y-3.5 animate-pop">
+      <div class="flex items-start gap-3">
+        <div class="w-12 h-12 rounded-2xl bg-amber-50 border-2 border-amber-200 border-b-4 flex items-center justify-center p-1 shrink-0">
           <img src={momoImg} alt="Momo" class="w-full h-full object-contain" />
         </div>
         <div class="min-w-0">
-          <span class="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-[#58a700] mb-1">
+          <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-[#58a700] mb-0.5">
             📖 Materi Level • {languageLabel}
           </span>
-          <h1 class="text-xl sm:text-2xl font-black text-gray-800 leading-snug">
+          <h1 class="text-base sm:text-lg font-black text-gray-800 leading-snug">
             {materialData.headline}
           </h1>
-          <p class="text-xs sm:text-sm font-bold text-gray-600 leading-relaxed mt-2">
+          <p class="text-xs font-bold text-gray-600 leading-snug mt-1">
             {materialData.explanation}
           </p>
         </div>
@@ -263,7 +284,7 @@
 
       <!-- Contoh Kode Materi -->
       <div class="rounded-2xl overflow-hidden bg-[#0f172a] border-2 border-[#1e293b] text-slate-100">
-        <div class="bg-[#1e293b] px-4 py-2 flex items-center justify-between border-b border-slate-700">
+        <div class="bg-[#1e293b] px-3 py-1.5 flex items-center justify-between border-b border-slate-700">
           <div class="flex items-center gap-2 text-xs font-bold text-slate-200">
             <TechIcon name={materialData.codeFilename} sizeClass="w-4 h-4" />
             <span>{materialData.codeFilename}</span>
@@ -272,9 +293,9 @@
             Contoh Kode
           </span>
         </div>
-        <div class="p-3.5 overflow-x-auto code-font text-xs sm:text-sm leading-relaxed">
+        <div class="p-2.5 max-h-[170px] overflow-auto code-font text-xs leading-5">
           {#each materialLines as lineText, idx}
-            <div class="flex items-start gap-3 px-2 py-0.5">
+            <div class="flex items-start gap-2.5 px-2 py-0.5">
               <span class="w-5 text-right text-slate-500 select-none shrink-0">{idx + 1}</span>
               <pre class="whitespace-pre text-slate-100 font-[inherit] flex-1">{lineText || ' '}</pre>
             </div>
@@ -283,14 +304,14 @@
       </div>
 
       <!-- Poin Kunci -->
-      <div class="p-4 rounded-2xl bg-[#f7feff] border-2 border-[#bfe8ff] space-y-2.5">
-        <p class="text-xs font-black uppercase tracking-wider text-[#1899d6]">
+      <div class="p-3 rounded-2xl bg-[#f7feff] border-2 border-[#bfe8ff] space-y-1.5">
+        <p class="text-[11px] font-black uppercase tracking-wider text-[#1899d6]">
           Yang Perlu Diingat
         </p>
-        <ul class="space-y-2">
+        <ul class="space-y-1.5">
           {#each materialData.keyPoints as point}
-            <li class="flex items-start gap-2.5 text-xs sm:text-sm font-bold text-gray-700">
-              <span class="w-5 h-5 rounded-full bg-[#58cc02] text-white flex items-center justify-center shrink-0 mt-0.5 text-[11px] font-black">
+            <li class="flex items-start gap-2 text-xs font-bold text-gray-700">
+              <span class="w-4 h-4 rounded-full bg-[#58cc02] text-white flex items-center justify-center shrink-0 mt-0.5 text-[10px] font-black">
                 ✓
               </span>
               <span>{point}</span>
@@ -299,14 +320,14 @@
         </ul>
       </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+      <div class="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
         <p class="text-xs font-bold text-gray-400">
           Siap uji pemahamanmu? Ada <strong class="text-gray-600">{questions.length} pertanyaan</strong> setelah ini.
         </p>
         <button
           type="button"
           onclick={startQuizFromMaterial}
-          class="duo-btn duo-green w-full sm:w-auto px-6 py-3 text-sm"
+          class="duo-btn duo-green w-full sm:w-auto px-5 py-2.5 text-xs sm:text-sm"
         >
           MULAI KUIS ({questions.length} PERTANYAAN) →
         </button>
@@ -343,7 +364,7 @@
         </div>
         <div class="p-3.5 rounded-2xl border-2 border-gray-200 bg-gray-50">
           <p class="text-xl font-black text-[#58cc02]">
-            +{passedSession ? lesson.xpReward : Math.max(5, correctCount * 10)} XP
+            +{earnedXp} XP
           </p>
           <p class="text-[11px] font-bold text-gray-400">Bonus XP</p>
         </div>
@@ -378,14 +399,14 @@
     </div>
 
   {:else if currentQ}
-    <!-- ================= FASE 2: PERTANYAAN KUIS ================= -->
-    <div class="space-y-4">
+    <!-- ================= FASE 2: PERTANYAAN KUIS (KOMPAK TANPA SCROLL HALAMAN) ================= -->
+    <div class="space-y-2.5">
       {#if materialData}
         <div class="flex items-center justify-between gap-2 px-1">
           <button
             type="button"
             onclick={() => (showMaterialPeek = !showMaterialPeek)}
-            class="text-xs font-black text-[#1899d6] hover:underline cursor-pointer"
+            class="text-[11px] font-black text-[#1899d6] hover:underline cursor-pointer"
           >
             {showMaterialPeek ? '▲ Sembunyikan Materi' : '📖 Lihat Ringkasan Materi'}
           </button>
@@ -395,24 +416,24 @@
         </div>
 
         {#if showMaterialPeek}
-          <div class="duo-card p-4 bg-[#f7feff] border-[#bfe8ff] space-y-2 text-xs">
+          <div class="duo-card p-3 bg-[#f7feff] border-[#bfe8ff] space-y-1.5 text-xs">
             <p class="font-black text-gray-800">{materialData.headline}</p>
-            <p class="font-bold text-gray-600 leading-relaxed">{materialData.explanation}</p>
-            <pre class="p-2.5 rounded-xl bg-[#0f172a] text-slate-100 code-font text-[11px] overflow-x-auto">{materialData.codeExample}</pre>
+            <p class="font-bold text-gray-600 leading-snug">{materialData.explanation}</p>
+            <pre class="p-2 rounded-xl bg-[#0f172a] text-slate-100 code-font text-[11px] max-h-28 overflow-auto">{materialData.codeExample}</pre>
           </div>
         {/if}
       {/if}
 
       <!-- Momo + Prompt -->
-      <div class="flex items-start gap-3.5">
-        <div class="w-14 h-14 rounded-2xl bg-amber-50 border-2 border-amber-200 border-b-4 flex items-center justify-center p-1.5 shrink-0">
+      <div class="flex items-start gap-2.5">
+        <div class="w-11 h-11 rounded-2xl bg-amber-50 border-2 border-amber-200 border-b-4 flex items-center justify-center p-1 shrink-0">
           <img src={momoImg} alt="Momo" class="w-full h-full object-contain" />
         </div>
 
-        <div class="flex-1 bg-white border-2 border-gray-200 border-b-4 rounded-2xl px-4 py-3.5">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+        <div class="flex-1 bg-white border-2 border-gray-200 border-b-4 rounded-2xl px-3.5 py-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-0.5">
             <span
-              class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider {currentQ.kind === 'bug-hunt'
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider {currentQ.kind === 'bug-hunt'
                 ? 'bg-rose-100 text-rose-600'
                 : currentQ.kind === 'multi-file-flow'
                   ? 'bg-purple-100 text-purple-700'
@@ -438,12 +459,12 @@
             {/if}
           </div>
 
-          <h3 class="text-sm sm:text-base font-black text-gray-800 leading-snug">
+          <h3 class="text-xs sm:text-sm font-black text-gray-800 leading-snug">
             {currentQ.prompt}
           </h3>
 
           {#if showHint && currentQ.hint}
-            <p class="mt-2 text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+            <p class="mt-1.5 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5">
               💡 {currentQ.hint}
             </p>
           {/if}
@@ -452,13 +473,13 @@
 
       <!-- Interactive Code Panel -->
       <div class="rounded-2xl overflow-hidden bg-[#0f172a] border-2 border-[#1e293b] text-slate-100">
-        <div class="bg-[#1e293b] px-4 py-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-700">
+        <div class="bg-[#1e293b] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-700">
           <div class="flex flex-wrap items-center gap-1.5">
             {#each currentQ.files as file, fIdx}
               <button
                 type="button"
                 onclick={() => (activeFileIdx = fIdx)}
-                class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer {activeFileIdx === fIdx
+                class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer {activeFileIdx === fIdx
                   ? 'bg-[#0f172a] text-white border border-slate-600'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/70'}"
               >
@@ -469,7 +490,7 @@
           </div>
 
           {#if isBugHuntMode}
-            <span class="text-[11px] font-black text-amber-300">
+            <span class="text-[10px] font-black text-amber-300">
               {selectedBugTarget
                 ? `Dipilih: ${currentQ.files[selectedBugTarget.fileIndex]?.name} baris ${selectedBugTarget.line}`
                 : 'Klik langsung baris kode yang bermasalah'}
@@ -477,7 +498,7 @@
           {/if}
         </div>
 
-        <div class="p-3 sm:p-4 overflow-x-auto code-font text-xs sm:text-sm leading-relaxed">
+        <div class="p-2.5 max-h-[195px] overflow-auto code-font text-xs leading-5">
           {#each codeLines as lineText, idx}
             {@const lineNum = idx + 1}
             {@const isFocus = !isBugHuntMode && currentQ.focusLine === lineNum}
@@ -496,7 +517,7 @@
                 type="button"
                 disabled={checkStatus !== 'idle'}
                 onclick={() => handleClickCodeLine(lineNum)}
-                class="w-full text-left flex items-start gap-3 px-2.5 py-1 rounded-lg transition-colors cursor-pointer {isActualBug
+                class="w-full text-left flex items-start gap-2.5 px-2 py-0.5 rounded-md transition-colors cursor-pointer {isActualBug
                   ? 'bg-emerald-500/25 border-l-4 border-emerald-400'
                   : isSelectedBug && checkStatus === 'wrong'
                     ? 'bg-rose-500/25 border-l-4 border-rose-400'
@@ -504,16 +525,16 @@
                       ? 'bg-sky-500/25 border-l-4 border-sky-400'
                       : 'hover:bg-slate-800/80'}"
               >
-                <span class="w-6 text-right text-slate-500 select-none shrink-0">{lineNum}</span>
+                <span class="w-5 text-right text-slate-500 select-none shrink-0">{lineNum}</span>
                 <pre class="whitespace-pre text-slate-100 font-[inherit] flex-1">{lineText || ' '}</pre>
               </button>
             {:else}
               <div
-                class="flex items-start gap-3 px-2.5 py-1 rounded-lg {isFocus
+                class="flex items-start gap-2.5 px-2 py-0.5 rounded-md {isFocus
                   ? 'bg-amber-400/20 border-l-4 border-amber-400'
                   : ''}"
               >
-                <span class="w-6 text-right text-slate-500 select-none shrink-0">{lineNum}</span>
+                <span class="w-5 text-right text-slate-500 select-none shrink-0">{lineNum}</span>
                 <pre class="whitespace-pre text-slate-100 font-[inherit] flex-1">{lineText || ' '}</pre>
               </div>
             {/if}
@@ -523,7 +544,7 @@
 
       <!-- Pilihan Jawaban -->
       {#if !isBugHuntMode && currentQ.options}
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {#each currentQ.options as optionText, optIdx}
             {@const isSelected = selectedOptionIdx === optIdx}
             {@const isCorrectOption = checkStatus !== 'idle' && currentQ.correctOptionIndex === optIdx}
@@ -538,16 +559,16 @@
                 ? '!bg-[#d7ffb8] !border-[#58cc02] !text-[#58a700]'
                 : isWrongSelected
                   ? '!bg-[#ffdfe0] !border-[#ff4b4b] !text-[#ea2b2b]'
-                  : ''} w-full px-4 py-3.5 rounded-2xl text-left flex items-center gap-3 cursor-pointer transition-all"
+                  : ''} w-full px-3 py-2 rounded-xl text-left flex items-center gap-2.5 cursor-pointer transition-all"
             >
               <span
-                class="w-7 h-7 rounded-lg border-2 flex items-center justify-center text-xs font-black shrink-0 {isSelected
+                class="w-6 h-6 rounded-lg border-2 flex items-center justify-center text-[11px] font-black shrink-0 {isSelected
                   ? 'border-current bg-white/70'
                   : 'border-gray-300 text-gray-400'}"
               >
                 {String.fromCharCode(65 + optIdx)}
               </span>
-              <span class="font-black text-xs sm:text-sm leading-snug">{optionText}</span>
+              <span class="font-black text-xs leading-snug">{optionText}</span>
             </button>
           {/each}
         </div>
@@ -555,22 +576,30 @@
 
       <!-- Feedback / Action Footer -->
       <div
-        class="duo-card p-4 transition-colors {checkStatus === 'correct'
+        class="duo-card p-3 transition-colors {checkStatus === 'correct'
           ? 'bg-[#d7ffb8] border-[#58cc02]'
           : checkStatus === 'wrong'
             ? 'bg-[#ffdfe0] border-[#ff4b4b]'
             : 'bg-white border-gray-200'}"
       >
-        <div class="flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div class="flex flex-col sm:flex-row items-center justify-between gap-2.5">
           <div class="flex-1 min-w-0">
             {#if checkStatus === 'correct'}
-              <p class="text-sm font-black text-[#58a700]">✓ Benar sekali!</p>
-              <p class="text-xs font-bold text-[#468700] mt-0.5">{currentQ.explanation}</p>
+              <p class="text-xs sm:text-sm font-black text-[#58a700]">✓ Benar sekali! (-1 ⚡)</p>
+              <p class="text-[11px] font-bold text-[#468700] mt-0.5">{currentQ.explanation}</p>
             {:else if checkStatus === 'wrong'}
-              <p class="text-sm font-black text-[#ea2b2b]">
-                {isWarmupUnit1 ? '✕ Belum tepat — yuk cek penjelasannya!' : '✕ Belum tepat (-1 ♥)'}
+              <p class="text-xs sm:text-sm font-black text-[#ea2b2b]">
+                ✕ Belum tepat (-1 ♥, -1 ⚡)
               </p>
-              <p class="text-xs font-bold text-[#b81d1d] mt-0.5">{currentQ.explanation}</p>
+              <p class="text-[11px] font-bold text-[#b81d1d] mt-0.5">{currentQ.explanation}</p>
+            {:else if energy <= 0}
+              <p class="text-xs font-extrabold text-amber-600">
+                ⚡ Batre Energi habis! Pulihkan atau klaim Misi Harian untuk menjawab.
+              </p>
+            {:else if hearts <= 0}
+              <p class="text-xs font-extrabold text-rose-600">
+                ❤️ Nyawa habis! Pulihkan nyawa untuk lanjut menjawab.
+              </p>
             {:else}
               <p class="text-xs font-extrabold text-gray-400">
                 {#if isBugHuntMode}
@@ -583,20 +612,36 @@
           </div>
 
           <div class="w-full sm:w-auto shrink-0">
-            {#if checkStatus === 'idle'}
+            {#if checkStatus === 'idle' && energy <= 0 && onRestoreEnergy}
+              <button
+                type="button"
+                onclick={() => onRestoreEnergy?.()}
+                class="duo-btn duo-blue w-full sm:min-w-[170px] px-4 py-2 text-xs"
+              >
+                ⚡ PULIHKAN ENERGI (+5)
+              </button>
+            {:else if checkStatus === 'idle' && hearts <= 0}
+              <button
+                type="button"
+                onclick={() => onRestoreHearts()}
+                class="duo-btn duo-blue w-full sm:min-w-[170px] px-4 py-2 text-xs"
+              >
+                ❤️ PULIHKAN NYAWA (+5)
+              </button>
+            {:else if checkStatus === 'idle'}
               <button
                 type="button"
                 disabled={!canCheck}
                 onclick={handleCheckAnswer}
-                class="duo-btn duo-green w-full sm:min-w-[160px] px-5 py-2.5 text-xs sm:text-sm"
+                class="duo-btn duo-green w-full sm:min-w-[150px] px-5 py-2 text-xs sm:text-sm"
               >
                 PERIKSA
               </button>
-            {:else if !isWarmupUnit1 && hearts <= 0 && checkStatus === 'wrong'}
+            {:else if hearts <= 0 && checkStatus === 'wrong'}
               <button
                 type="button"
                 onclick={handleRetrySession}
-                class="duo-btn duo-blue w-full sm:min-w-[190px] px-5 py-2.5 text-xs sm:text-sm"
+                class="duo-btn duo-blue w-full sm:min-w-[180px] px-4 py-2 text-xs"
               >
                 {energy > 0 && onUseEnergyForHearts
                   ? 'PAKAI 1 BATRE ENERGI & ULANGI'
@@ -606,7 +651,7 @@
               <button
                 type="button"
                 onclick={handleAdvance}
-                class="duo-btn {checkStatus === 'correct' ? 'duo-green' : 'duo-dark'} w-full sm:min-w-[160px] px-5 py-2.5 text-xs sm:text-sm"
+                class="duo-btn {checkStatus === 'correct' ? 'duo-green' : 'duo-dark'} w-full sm:min-w-[150px] px-5 py-2 text-xs sm:text-sm"
               >
                 {currentIdx < questions.length - 1 ? 'LANJUTKAN' : 'LIHAT HASIL'}
               </button>

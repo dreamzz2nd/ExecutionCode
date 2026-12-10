@@ -38,14 +38,17 @@
     deriveDefaultUsername,
     fetchRealLeaderboardUsers,
     loadUserProfileMeta,
+    mapServerFriend,
     purgeLegacyDummyFriends,
     registerAndHeartbeatUser,
     resolveFriendshipsSnapshot,
     respondRealFriendRequest,
     saveLocalMessageForPair,
+    saveSharedUser,
     subscribeBackendFriendsStream,
     subscribeFriendshipsRealtime,
     subscribeLocalFriendsBroadcast,
+    upsertLocalFriendshipRecord,
     type FriendProfile,
     type FriendRequestItem
   } from '../friends';
@@ -261,16 +264,10 @@
     }
   }
 
-  async function refreshFriendshipsAndPresence(forceCloud = false) {
+  function syncPresenceHeartbeat() {
     if (!isLoggedIn || accountScope === 'guest') {
-      friendsList = [];
-      incomingFriendRequests = [];
-      outgoingFriendRequests = [];
-      unreadFriendMessages = 0;
-      popupFriendRequest = null;
-      return;
+      return Promise.resolve({ cloudOk: false, backendOk: false });
     }
-
     const meta = loadUserProfileMeta(accountScope);
     const displayName = primaryAccount?.name || 'Pengguna ExCode';
     const username =
@@ -278,7 +275,7 @@
       deriveDefaultUsername(displayName, appUser?.email || '', githubUser?.login || '', accountScope);
     const isFb = Boolean(appUser?.uid);
 
-    const regRes = await registerAndHeartbeatUser({
+    return registerAndHeartbeatUser({
       userId: accountScope,
       username,
       displayName,
@@ -301,13 +298,54 @@
       },
       isFirebaseAuth: isFb
     });
+  }
 
+  async function refreshFriendshipsOnly(forceCloud = false) {
+    if (!isLoggedIn || accountScope === 'guest') {
+      friendsList = [];
+      incomingFriendRequests = [];
+      outgoingFriendRequests = [];
+      unreadFriendMessages = 0;
+      popupFriendRequest = null;
+      return;
+    }
+
+    const isFb = Boolean(appUser?.uid);
     const snap = await resolveFriendshipsSnapshot(
       accountScope,
       forceCloud ? null : cloudFriendshipRecords,
       isFb,
       forceCloud
     );
+
+    friendsList = snap.friends;
+    incomingFriendRequests = snap.incomingRequests;
+    outgoingFriendRequests = snap.outgoingRequests;
+    updateIncomingPopupAndBadge(snap.friends, snap.incomingRequests, accountScope);
+    return snap;
+  }
+
+  async function refreshFriendshipsAndPresence(forceCloud = false) {
+    if (!isLoggedIn || accountScope === 'guest') {
+      friendsList = [];
+      incomingFriendRequests = [];
+      outgoingFriendRequests = [];
+      unreadFriendMessages = 0;
+      popupFriendRequest = null;
+      return;
+    }
+
+    const isFb = Boolean(appUser?.uid);
+    // Jalankan heartbeat & pengambilan daftar teman secara PARALEL (tidak saling memblokir)
+    const [regRes, snap] = await Promise.all([
+      syncPresenceHeartbeat(),
+      resolveFriendshipsSnapshot(
+        accountScope,
+        forceCloud ? null : cloudFriendshipRecords,
+        isFb,
+        forceCloud
+      )
+    ]);
 
     if (isFb && (!regRes.cloudOk || !snap.cloudOk) && !regRes.backendOk) {
       cloudRuleWarning = true;
@@ -322,14 +360,14 @@
   }
 
   async function handleRespondFriendRequest(pairId: string, action: 'accept' | 'reject' | 'remove') {
-    await respondRealFriendRequest(accountScope, pairId, action, Boolean(appUser?.uid));
     if (popupFriendRequest?.pairId === pairId) {
       popupFriendRequest = null;
     }
     if (action === 'accept') {
       sound.playFanfare();
     }
-    await refreshFriendshipsAndPresence(true);
+    await respondRealFriendRequest(accountScope, pairId, action, Boolean(appUser?.uid));
+    await refreshFriendshipsOnly(false);
   }
 
   let lastFriendScope = '';
@@ -409,8 +447,45 @@
     );
 
     const unsubSSE = subscribeBackendFriendsStream(accountScope, (ev) => {
-      if (ev.type === 'friend_request' || ev.type === 'friends_update') {
-        void refreshFriendshipsAndPresence(true);
+      if (ev.type === 'friend_request') {
+        if (ev.from_profile && ev.pair_id) {
+          const sender = mapServerFriend(ev.from_profile);
+          const createdAt = Number(ev.created_at) || Date.now();
+          saveSharedUser(sender);
+          upsertLocalFriendshipRecord({
+            id: String(ev.pair_id),
+            fromUserId: sender.id,
+            toUserId: accountScope,
+            participants: [accountScope, sender.id].sort(),
+            status: 'pending',
+            createdAt,
+            updatedAt: Date.now()
+          });
+          if (!incomingFriendRequests.some((r) => r.pairId === ev.pair_id)) {
+            incomingFriendRequests = [
+              { pairId: String(ev.pair_id), createdAt, user: sender },
+              ...incomingFriendRequests
+            ];
+          }
+          updateIncomingPopupAndBadge(friendsList, incomingFriendRequests, accountScope);
+        }
+        void refreshFriendshipsOnly(false);
+      } else if (ev.type === 'friends_update') {
+        if (ev.action === 'accept' && ev.peer_profile) {
+          const peer = mapServerFriend(ev.peer_profile);
+          saveSharedUser(peer);
+          incomingFriendRequests = incomingFriendRequests.filter((r) => r.pairId !== ev.pair_id);
+          outgoingFriendRequests = outgoingFriendRequests.filter((r) => r.pairId !== ev.pair_id);
+          if (!friendsList.some((f) => f.id === peer.id)) {
+            friendsList = [peer, ...friendsList];
+          }
+          updateIncomingPopupAndBadge(friendsList, incomingFriendRequests, accountScope);
+        } else if (ev.action === 'reject' || ev.action === 'remove') {
+          incomingFriendRequests = incomingFriendRequests.filter((r) => r.pairId !== ev.pair_id);
+          outgoingFriendRequests = outgoingFriendRequests.filter((r) => r.pairId !== ev.pair_id);
+          updateIncomingPopupAndBadge(friendsList, incomingFriendRequests, accountScope);
+        }
+        void refreshFriendshipsOnly(false);
       } else if (ev.type === 'private_message' && ev.message) {
         const m = ev.message;
         saveLocalMessageForPair(accountScope, m.sender_id === accountScope ? m.receiver_id : m.sender_id, {
@@ -428,7 +503,7 @@
 
     const unsubBroadcast = subscribeLocalFriendsBroadcast((ev) => {
       if (ev?.type === 'friend_request' || ev?.type === 'friends_update') {
-        void refreshFriendshipsAndPresence(false);
+        void refreshFriendshipsOnly(false);
       }
     });
 
@@ -442,13 +517,13 @@
   onMount(() => {
     const poll = setInterval(() => {
       if (isLoggedIn && accountScope !== 'guest') {
-        void refreshFriendshipsAndPresence(true);
+        void refreshFriendshipsAndPresence(false);
       }
-    }, 10_000);
+    }, 25_000);
 
     const onStorage = (e: StorageEvent) => {
       if (e.key === 'excode_shared_friendships_v1' || e.key === 'excode_shared_messages_v1') {
-        void refreshFriendshipsAndPresence(false);
+        void refreshFriendshipsOnly(false);
       }
     };
     window.addEventListener('storage', onStorage);

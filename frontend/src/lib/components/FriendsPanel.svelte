@@ -16,6 +16,7 @@
     fetchMessagesFromBackend,
     formatLastSeen,
     formatMessageTime,
+    getCachedRegisteredUsers,
     loadLocalMessagesForPair,
     loadUserProfileMeta,
     markLocalThreadRead,
@@ -207,11 +208,11 @@
     };
   }
 
-  async function openRequestsChecker() {
+  async function openRequestsChecker(forceCloud = false) {
     showRequestsModal = true;
     isCheckingRequests = true;
     try {
-      await syncPresenceAndDirectory(true);
+      await syncPresenceAndDirectory(forceCloud);
       const now = new Date();
       lastCheckedLabel = `Terakhir dicek ${now.toLocaleTimeString('id-ID', {
         hour: '2-digit',
@@ -224,7 +225,7 @@
   }
 
   onMount(() => {
-    void syncPresenceAndDirectory(true);
+    void syncPresenceAndDirectory(false);
   });
 
   const unreadByPeer = $derived.by(() => {
@@ -358,34 +359,75 @@
     });
   }
 
-  async function runUserSearch() {
+  let searchRequestToken = 0;
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  async function runUserSearch(forceCloud = false) {
     if (!isLoggedIn) return;
-    isSearchingUsers = true;
+    const token = ++searchRequestToken;
     addFriendFeedback = '';
+
+    // Tampilkan hasil cache / lokal secara instan (0 ms) sebelum query jaringan selesai
+    const instant = getCachedRegisteredUsers(accountScope, directorySearch);
+    if (instant.length > 0) {
+      directoryResults = instant;
+    }
+    isSearchingUsers = instant.length === 0 || forceCloud;
+
     try {
-      directoryResults = await searchRegisteredUsers(accountScope, directorySearch, isFirebaseAuth);
-      if (directoryResults.length === 0) {
+      const results = await searchRegisteredUsers(accountScope, directorySearch, isFirebaseAuth, {
+        forceCloud,
+        onPartial: (partialUsers) => {
+          if (token === searchRequestToken) {
+            directoryResults = partialUsers;
+            if (partialUsers.length > 0) isSearchingUsers = false;
+          }
+        }
+      });
+      if (token !== searchRequestToken) return;
+      directoryResults = results;
+      if (results.length === 0) {
         addFriendFeedback = directorySearch.trim()
           ? `Tidak ditemukan pengguna terdaftar dengan kata kunci "${directorySearch.trim()}".`
           : 'Belum ada pengguna lain yang terdaftar / online saat ini.';
       }
     } finally {
-      isSearchingUsers = false;
+      if (token === searchRequestToken) {
+        isSearchingUsers = false;
+      }
     }
+  }
+
+  function handleDirectorySearchInput() {
+    if (!isLoggedIn) return;
+    addFriendFeedback = '';
+    directoryResults = getCachedRegisteredUsers(accountScope, directorySearch);
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => {
+      void runUserSearch(false);
+    }, 120);
   }
 
   function toggleAddFriendPanel() {
     showAddFriend = !showAddFriend;
     addFriendFeedback = '';
     if (showAddFriend) {
-      void runUserSearch();
+      void runUserSearch(false);
     }
   }
 
   async function handleSendRequestToUser(targetUser: FriendProfile) {
     addFriendFeedback = '';
+    const wasPending = sentPendingIds.includes(targetUser.id);
+    if (!wasPending) {
+      sentPendingIds = [...sentPendingIds, targetUser.id];
+    }
+
     const res = await sendRealFriendRequest(buildMyProfile(), targetUser, isFirebaseAuth);
     if (!res.cloudSaved && !res.backendSaved) {
+      if (!wasPending) {
+        sentPendingIds = sentPendingIds.filter((id) => id !== targetUser.id);
+      }
       addFriendFeedback = res.cloudError
         ? `Gagal mengirim ke server (${res.cloudError}). Pastikan aturan Firestore atau relay backend aktif.`
         : 'Permintaan hanya tersimpan di browser ini. Pastikan aturan Firestore/relay aktif agar akun tujuan menerimanya.';
@@ -395,11 +437,10 @@
       addFriendFeedback = `Kamu dan ${targetUser.displayName} sekarang berteman!`;
       sound.playFanfare();
     } else {
-      sentPendingIds = [...new Set([...sentPendingIds, targetUser.id])];
       addFriendFeedback = `Permintaan pertemanan terkirim ke ${targetUser.displayName} (@${targetUser.username}).`;
       sound.playSuccess();
     }
-    await syncPresenceAndDirectory(true);
+    void syncPresenceAndDirectory(false);
   }
 
   async function handleRespondRequest(pairId: string, action: 'accept' | 'reject' | 'remove') {
@@ -613,13 +654,14 @@
       <form
         onsubmit={(e) => {
           e.preventDefault();
-          void runUserSearch();
+          void runUserSearch(true);
         }}
         class="flex flex-col sm:flex-row gap-2"
       >
         <input
           type="text"
           bind:value={directorySearch}
+          oninput={handleDirectorySearchInput}
           placeholder="Cari @username, nama, atau email..."
           class="flex-1 px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-white text-xs sm:text-sm font-bold text-gray-700 focus:outline-none focus:border-[#1cb0f6]"
         />
@@ -1329,7 +1371,7 @@
             <button
               type="button"
               disabled={isCheckingRequests}
-              onclick={() => void openRequestsChecker()}
+              onclick={() => void openRequestsChecker(true)}
               class="text-xs font-black text-[#1cb0f6] hover:underline cursor-pointer disabled:opacity-50"
             >
               {isCheckingRequests ? 'Memeriksa...' : '↻ Periksa Ulang'}

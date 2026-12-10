@@ -293,38 +293,49 @@ export async function markCloudUserOffline(userId: string): Promise<void> {
   }
 }
 
-export async function listCloudRegisteredUsers(excludeUserId: string): Promise<CloudUserRecord[] | null> {
-  try {
-    const q = query(collection(db, 'excode_users'), limit(100));
-    const snap = await getDocs(q);
-    const out: CloudUserRecord[] = [];
-    snap.forEach((docSnap) => {
-      const data = docSnap.data() as CloudUserRecord;
-      if (data && data.id && data.id !== excludeUserId) {
-        out.push(data);
-      }
-    });
-    return out;
-  } catch {
-    return null;
+let cloudUsersCache: { ts: number; users: CloudUserRecord[] } | null = null;
+let inFlightCloudUsersPromise: Promise<CloudUserRecord[] | null> | null = null;
+const CLOUD_USERS_CACHE_TTL_MS = 15_000;
+
+export async function listAllCloudUsers(forceRefresh = false): Promise<CloudUserRecord[] | null> {
+  const now = Date.now();
+  if (!forceRefresh && cloudUsersCache && now - cloudUsersCache.ts < CLOUD_USERS_CACHE_TTL_MS) {
+    return cloudUsersCache.users;
   }
+  if (inFlightCloudUsersPromise && !forceRefresh) {
+    return inFlightCloudUsersPromise;
+  }
+
+  inFlightCloudUsersPromise = (async () => {
+    try {
+      const q = query(collection(db, 'excode_users'), limit(100));
+      const snap = await getDocs(q);
+      const out: CloudUserRecord[] = [];
+      snap.forEach((docSnap) => {
+        const data = docSnap.data() as CloudUserRecord;
+        if (data && data.id) {
+          out.push(data);
+        }
+      });
+      cloudUsersCache = { ts: Date.now(), users: out };
+      return out;
+    } catch {
+      return cloudUsersCache?.users ?? null;
+    } finally {
+      inFlightCloudUsersPromise = null;
+    }
+  })();
+
+  return inFlightCloudUsersPromise;
 }
 
-export async function listAllCloudUsers(): Promise<CloudUserRecord[] | null> {
-  try {
-    const q = query(collection(db, 'excode_users'), limit(200));
-    const snap = await getDocs(q);
-    const out: CloudUserRecord[] = [];
-    snap.forEach((docSnap) => {
-      const data = docSnap.data() as CloudUserRecord;
-      if (data && data.id) {
-        out.push(data);
-      }
-    });
-    return out;
-  } catch {
-    return null;
-  }
+export async function listCloudRegisteredUsers(
+  excludeUserId: string,
+  forceRefresh = false
+): Promise<CloudUserRecord[] | null> {
+  const all = await listAllCloudUsers(forceRefresh);
+  if (!all) return null;
+  return all.filter((u) => u.id !== excludeUserId);
 }
 
 export async function listCloudLeaderboardUsers(): Promise<CloudUserRecord[] | null> {

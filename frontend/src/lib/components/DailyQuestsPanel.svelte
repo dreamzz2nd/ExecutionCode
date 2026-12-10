@@ -22,6 +22,7 @@
     dailyStats: DailyActivityStats;
     onAnswerOutcome: (correct: boolean, isWarmupUnit1: boolean) => void;
     onRestoreHearts: () => void;
+    onRefillEnergyWithDiamond?: () => boolean;
     onUseEnergyForHearts: () => boolean;
     onCompleteDailyChallenge: (questId: string, passed: boolean) => void;
     onClaimQuestReward: (questId: string, reward: DailyQuestReward) => void;
@@ -36,6 +37,7 @@
     dailyStats,
     onAnswerOutcome,
     onRestoreHearts,
+    onRefillEnergyWithDiamond,
     onUseEnergyForHearts,
     onCompleteDailyChallenge,
     onClaimQuestReward,
@@ -46,7 +48,9 @@
   let activeChallenge = $state<{ questId: string; lesson: ChallengeLessonSpec } | null>(null);
   let rewardBanner = $state<string | null>(null);
 
-  const normalizedStats = $derived(normalizeDailyActivityStats(dailyStats));
+  const normalizedStats = $derived(
+    normalizeDailyActivityStats(dailyStats, dailyStats.dateKey || undefined)
+  );
   const quests = $derived(buildDailyQuests(normalizedStats));
   const challengeQuests = $derived(quests.filter((q) => q.category === 'challenge'));
   const progressQuests = $derived(quests.filter((q) => q.category === 'progress'));
@@ -118,9 +122,11 @@
     languageLabel="Misi Harian"
     {hearts}
     {energy}
+    {xp}
     exitLabel="Misi Harian"
     {onAnswerOutcome}
     {onRestoreHearts}
+    {onRefillEnergyWithDiamond}
     {onUseEnergyForHearts}
     onComplete={(res) => {
       const finishedId = activeChallenge!.questId;
@@ -169,7 +175,7 @@
           </div>
           <div class="min-w-0">
             <p class="text-base font-black text-[#1899d6] leading-none">{xp}</p>
-            <p class="text-[11px] font-extrabold text-sky-700/80 truncate mt-0.5">Total EXP</p>
+            <p class="text-[11px] font-extrabold text-sky-700/80 truncate mt-0.5">Permata</p>
           </div>
         </div>
       </div>
@@ -382,7 +388,7 @@
           <div class="flex items-center justify-between gap-2">
             <h4 class="text-sm sm:text-base font-black text-amber-600">Peti Bonus Harian</h4>
             <span class="text-[10px] font-black text-gray-500">
-              +3 Batre • +2 Nyawa • +80 EXP
+              {formatRewardParts(DAILY_BONUS_CHEST_REWARD).join(' • ')}
             </span>
           </div>
           <div class="relative w-full h-6 bg-gray-200 rounded-full overflow-hidden">

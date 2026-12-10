@@ -4,6 +4,7 @@ import {
   type LessonMaterialSection,
   type Unit1LessonSpec
 } from './curriculumUnit1';
+import { expandQuestionsToTen } from './lessonQuestionBank';
 
 export type { LessonMaterialSection, Unit1LessonSpec };
 export type ChallengeKind = 'flow-quiz' | 'bug-hunt' | 'multi-file-flow';
@@ -3048,13 +3049,73 @@ pub fn serang(level: i32) -> i32 {
 
 export function getCurriculumForLanguage(langId: LanguageId): LanguageCurriculum {
   const base = CURRICULA[langId] ?? CURRICULA.javascript;
+  const languagePool: CurriculumQuestion[] = [
+    ...base.unit1.flatMap((u) => u.questions),
+    ...base.unit2.flatMap((u) => u.questions),
+    ...base.unit3.questions
+  ];
+
+  const unit1: [Unit1LessonSpec, Unit1LessonSpec, Unit1LessonSpec] = [
+    {
+      ...base.unit1[0],
+      xpReward: 45,
+      minCorrectToPass: 6,
+      questions: expandQuestionsToTen(base.languageId, 'u1-l1', base.unit1[0].questions, languagePool)
+    },
+    {
+      ...base.unit1[1],
+      xpReward: 45,
+      minCorrectToPass: 6,
+      questions: expandQuestionsToTen(base.languageId, 'u1-l2', base.unit1[1].questions, languagePool)
+    },
+    {
+      ...base.unit1[2],
+      xpReward: 45,
+      minCorrectToPass: 6,
+      questions: expandQuestionsToTen(base.languageId, 'u1-l3', base.unit1[2].questions, languagePool)
+    }
+  ];
+
   const jumpQuiz: ChallengeLessonSpec = {
     ...base.jumpQuiz,
-    questions: [base.unit2[0].questions[0], base.unit2[0].questions[1]]
+    xpReward: 45,
+    minCorrectToPass: 6,
+    questions: expandQuestionsToTen(
+      base.languageId,
+      'jump-gate',
+      [...base.unit2[0].questions, ...base.unit2[1].questions],
+      languagePool
+    )
   };
+
+  const unit2: [ChallengeLessonSpec, ChallengeLessonSpec] = [
+    {
+      ...base.unit2[0],
+      xpReward: 45,
+      minCorrectToPass: 6,
+      questions: expandQuestionsToTen(base.languageId, 'u2-l1', base.unit2[0].questions, languagePool)
+    },
+    {
+      ...base.unit2[1],
+      xpReward: 45,
+      minCorrectToPass: 6,
+      questions: expandQuestionsToTen(base.languageId, 'u2-l2', base.unit2[1].questions, languagePool)
+    }
+  ];
+
+  const unit3: ChallengeLessonSpec = {
+    ...base.unit3,
+    xpReward: 45,
+    minCorrectToPass: 6,
+    questions: expandQuestionsToTen(base.languageId, 'u3-l1', base.unit3.questions, languagePool)
+  };
+
   return {
     ...base,
-    jumpQuiz
+    unit1,
+    jumpQuiz,
+    unit2,
+    unit3
   };
 }
 

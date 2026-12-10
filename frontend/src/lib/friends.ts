@@ -7,6 +7,7 @@ import {
 import {
   fetchCloudFriendshipsOnce,
   fetchCloudUsersByIds,
+  listCloudLeaderboardUsers,
   listCloudRegisteredUsers,
   makeFriendshipPairId,
   markCloudUserOffline,
@@ -25,6 +26,8 @@ export type FriendStatus = 'online' | 'offline';
 
 export interface FriendStats {
   xp: number;
+  weeklyXp?: number;
+  weeklyXpWeekKey?: string;
   streak: number;
   energy: number;
   hearts: number;
@@ -283,6 +286,9 @@ function mapCloudUserToFriend(u: CloudUserRecord): FriendProfile {
     profileTheme: normalizeProfileTheme(u.profileTheme ?? DEFAULT_PROFILE_THEME),
     stats: {
       xp: Number(u.stats?.xp) || 0,
+      weeklyXp:
+        typeof u.stats?.weeklyXp === 'number' ? Math.max(0, Number(u.stats.weeklyXp)) : undefined,
+      weeklyXpWeekKey: u.stats?.weeklyXpWeekKey ? String(u.stats.weeklyXpWeekKey) : undefined,
       streak: Number(u.stats?.streak) || 0,
       energy: Number(u.stats?.energy) || 0,
       hearts: Number(u.stats?.hearts) || 5,
@@ -317,6 +323,13 @@ function mapServerFriend(raw: any): FriendProfile {
       : { ...DEFAULT_PROFILE_THEME },
     stats: {
       xp: Number(raw.stats?.xp) || 0,
+      weeklyXp:
+        typeof raw.stats?.weekly_xp === 'number'
+          ? Math.max(0, Number(raw.stats.weekly_xp))
+          : undefined,
+      weeklyXpWeekKey: raw.stats?.weekly_xp_week_key
+        ? String(raw.stats.weekly_xp_week_key)
+        : undefined,
       streak: Number(raw.stats?.streak) || 0,
       energy: Number(raw.stats?.energy) || 0,
       hearts: Number(raw.stats?.hearts) || 5,
@@ -494,6 +507,8 @@ export async function registerAndHeartbeatUser(payload: {
       },
       stats: {
         xp: profile.stats.xp,
+        weekly_xp: profile.stats.weeklyXp ?? 0,
+        weekly_xp_week_key: profile.stats.weeklyXpWeekKey ?? '',
         streak: profile.stats.streak,
         energy: profile.stats.energy,
         hearts: profile.stats.hearts,
@@ -596,6 +611,86 @@ export async function searchRegisteredUsers(
     if (a.status !== b.status) return a.status === 'online' ? -1 : 1;
     return b.stats.xp - a.stats.xp;
   });
+}
+
+function pickFresherUserProfile(existing: FriendProfile | undefined, incoming: FriendProfile): FriendProfile {
+  if (!existing) return incoming;
+  return incoming.lastActiveAt >= existing.lastActiveAt ? incoming : existing;
+}
+
+export async function fetchRealLeaderboardUsers(
+  currentUserId: string,
+  activeWeekKey: string
+): Promise<{ users: FriendProfile[]; cloudAvailable: boolean }> {
+  const merged = new Map<string, FriendProfile>();
+
+  // 1. Akun terdaftar lokal di browser (tanpa dummy)
+  for (const u of Object.values(loadSharedUsers())) {
+    if (u.id) {
+      merged.set(u.id, {
+        ...u,
+        status: computeFriendStatus(u.lastActiveAt, u.status),
+        profileTheme: normalizeProfileTheme(u.profileTheme)
+      });
+    }
+  }
+
+  // 2. Cloud Firestore (pengguna nyata yang terdaftar di web / https://www.excode.biz.id/)
+  let cloudAvailable = false;
+  const cloudUsers = await listCloudLeaderboardUsers();
+  if (cloudUsers) {
+    cloudAvailable = true;
+    for (const cu of cloudUsers) {
+      const mapped = mapCloudUserToFriend(cu);
+      saveSharedUser(mapped);
+      merged.set(mapped.id, pickFresherUserProfile(merged.get(mapped.id), mapped));
+    }
+  }
+
+  // 3. Go Backend leaderboard / directory (jika aktif)
+  let loadedFromLeaderboardApi = false;
+  try {
+    const res = await fetch(`/api/leaderboard?week_key=${encodeURIComponent(activeWeekKey)}`);
+    if (res.ok) {
+      const json = await res.json().catch(() => null);
+      if (json?.success && Array.isArray(json.data?.users)) {
+        loadedFromLeaderboardApi = true;
+        for (const raw of json.data.users) {
+          const mapped = mapServerFriend(raw);
+          if (mapped.id) {
+            saveSharedUser(mapped);
+            merged.set(mapped.id, pickFresherUserProfile(merged.get(mapped.id), mapped));
+          }
+        }
+      }
+    }
+  } catch {
+    // abaikan jika backend offline
+  }
+
+  if (!loadedFromLeaderboardApi && currentUserId) {
+    try {
+      const res = await fetch(
+        `/api/friends/search?user_id=${encodeURIComponent(currentUserId)}&q=`
+      );
+      if (res.ok) {
+        const json = await res.json().catch(() => null);
+        if (json?.success && Array.isArray(json.data?.users)) {
+          for (const raw of json.data.users) {
+            const mapped = mapServerFriend(raw);
+            if (mapped.id) {
+              saveSharedUser(mapped);
+              merged.set(mapped.id, pickFresherUserProfile(merged.get(mapped.id), mapped));
+            }
+          }
+        }
+      }
+    } catch {
+      // abaikan
+    }
+  }
+
+  return { users: Array.from(merged.values()), cloudAvailable };
 }
 
 // ================= FRIENDSHIPS & FRIEND REQUESTS =================

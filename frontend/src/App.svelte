@@ -51,6 +51,7 @@
     createEmptyDailyActivityStats,
     DAILY_BONUS_CHEST_REQUIRED_CLAIMS,
     DAILY_BONUS_CHEST_REWARD,
+    getLocalDateKey,
     normalizeDailyActivityStats,
     type DailyActivityStats,
     type DailyQuestReward
@@ -62,6 +63,7 @@
     type ProfileThemeConfig
   } from './lib/profileThemes';
   import { markUserOffline } from './lib/friends';
+  import { getWeekKey } from './lib/leaderboard';
   import type { ExCodeProject, ExecutionStep, WorkspaceNode } from './lib/types';
 
   const NAV_STORAGE_KEY = 'excode_nav_state_v1';
@@ -212,8 +214,14 @@
     return createEmptyLearningProgress();
   }
 
+  const STATS_DEFAULTS_VERSION = 2;
+
   interface StoredGamificationStats {
+    statsVersion?: number;
+    lastRefillDate?: string;
     xp: number;
+    weeklyXp?: number;
+    weeklyXpWeekKey?: string;
     hearts: number;
     streak: number;
     energy: number;
@@ -222,15 +230,34 @@
   }
 
   function loadStoredStatsForScope(scope: string): StoredGamificationStats {
+    const todayKey = getLocalDateKey();
+    const currentWeekKey = getWeekKey();
     try {
       const raw = localStorage.getItem(`${STATS_STORAGE_PREFIX}${scope}`);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<StoredGamificationStats>;
+        const migrated = parsed.statsVersion === STATS_DEFAULTS_VERSION;
+        const storedDate = typeof parsed.lastRefillDate === 'string' ? parsed.lastRefillDate : '';
+        const needsDailyRefill = migrated && storedDate !== '' && storedDate !== todayKey;
+        const baseHearts = migrated && typeof parsed.hearts === 'number' ? parsed.hearts : 5;
+        const baseEnergy = migrated && typeof parsed.energy === 'number' ? parsed.energy : 25;
+        const parsedXp = typeof parsed.xp === 'number' ? parsed.xp : 120;
+        const storedWeekKey = typeof parsed.weeklyXpWeekKey === 'string' ? parsed.weeklyXpWeekKey : '';
+        let resolvedWeeklyXp = 0;
+        if (storedWeekKey === currentWeekKey && typeof parsed.weeklyXp === 'number') {
+          resolvedWeeklyXp = Math.max(0, parsed.weeklyXp);
+        } else if (!storedWeekKey && parsedXp > 120) {
+          resolvedWeeklyXp = parsedXp;
+        }
         return {
-          xp: typeof parsed.xp === 'number' ? parsed.xp : 120,
-          hearts: typeof parsed.hearts === 'number' ? parsed.hearts : 5,
+          statsVersion: STATS_DEFAULTS_VERSION,
+          lastRefillDate: todayKey,
+          xp: parsedXp,
+          weeklyXp: resolvedWeeklyXp,
+          weeklyXpWeekKey: currentWeekKey,
+          hearts: needsDailyRefill ? Math.max(baseHearts, 5) : baseHearts,
           streak: typeof parsed.streak === 'number' ? parsed.streak : 5,
-          energy: typeof parsed.energy === 'number' ? parsed.energy : 5,
+          energy: needsDailyRefill ? Math.max(baseEnergy, 25) : baseEnergy,
           completedLessons: typeof parsed.completedLessons === 'number' ? parsed.completedLessons : 0,
           correctQuizzes: typeof parsed.correctQuizzes === 'number' ? parsed.correctQuizzes : 0
         };
@@ -238,7 +265,18 @@
     } catch {
       // Abaikan jika localStorage tidak tersedia
     }
-    return { xp: 120, hearts: 5, streak: 5, energy: 5, completedLessons: 0, correctQuizzes: 0 };
+    return {
+      statsVersion: STATS_DEFAULTS_VERSION,
+      lastRefillDate: todayKey,
+      xp: 120,
+      weeklyXp: 0,
+      weeklyXpWeekKey: currentWeekKey,
+      hearts: 5,
+      streak: 5,
+      energy: 25,
+      completedLessons: 0,
+      correctQuizzes: 0
+    };
   }
 
   function loadStoredDailyStatsForScope(scope: string): DailyActivityStats {
@@ -347,9 +385,13 @@
 
   // Gamifikasi (digunakan di Peta Belajar, Misi Harian & Profil)
   let xp = $state(initialStats.xp);
+  let weeklyXp = $state(initialStats.weeklyXp ?? 0);
+  let weeklyXpWeekKey = $state(initialStats.weeklyXpWeekKey || getWeekKey());
   let hearts = $state(initialStats.hearts);
   let streak = $state(initialStats.streak);
   let energy = $state(initialStats.energy);
+  let lastRefillDate = $state(initialStats.lastRefillDate || getLocalDateKey());
+  let debugDayOffset = $state(0);
   let dailyStats = $state<DailyActivityStats>(initialDailyStats);
   let profileTheme = $state<ProfileThemeConfig>(initialProfileTheme);
   let isFinished = $state(false);
@@ -875,11 +917,55 @@
     };
   }
 
+  function getEffectiveDateObj(): Date {
+    if (debugDayOffset === 0) return new Date();
+    return new Date(Date.now() + debugDayOffset * 86_400_000);
+  }
+
+  function getEffectiveDateKey(): string {
+    return getLocalDateKey(getEffectiveDateObj());
+  }
+
+  function getEffectiveWeekKey(): string {
+    return getWeekKey(getEffectiveDateObj());
+  }
+
+  function applyWeeklyResetForWeek(targetWeekKey: string): boolean {
+    if (weeklyXpWeekKey === targetWeekKey) return false;
+    weeklyXpWeekKey = targetWeekKey;
+    weeklyXp = 0;
+    return true;
+  }
+
+  function addWeeklyXp(amount: number) {
+    if (amount <= 0) return;
+    applyWeeklyResetForWeek(getEffectiveWeekKey());
+    weeklyXp += amount;
+  }
+
+  function applyDailyResetForDate(targetDateKey: string): boolean {
+    applyWeeklyResetForWeek(getEffectiveWeekKey());
+    if (lastRefillDate === targetDateKey) return false;
+    lastRefillDate = targetDateKey;
+    energy = Math.max(energy, 25);
+    hearts = Math.max(hearts, 5);
+    dailyStats = createEmptyDailyActivityStats(targetDateKey);
+    return true;
+  }
+
+  function handleDebugAdvanceDay(): { dateKey: string; energy: number; hearts: number } {
+    debugDayOffset += 1;
+    const nextDateKey = getEffectiveDateKey();
+    applyDailyResetForDate(nextDateKey);
+    sound.playSuccess();
+    return { dateKey: nextDateKey, energy, hearts };
+  }
+
   function handlePathAnswerOutcome(correct: boolean, _isWarmupUnit1: boolean) {
     energy = Math.max(0, energy - 1);
     if (correct) {
       correctQuizzes += 1;
-      const norm = normalizeDailyActivityStats(dailyStats);
+      const norm = normalizeDailyActivityStats(dailyStats, getEffectiveDateKey());
       dailyStats = {
         ...norm,
         correctQuizzesToday: norm.correctQuizzesToday + 1
@@ -899,8 +985,9 @@
     }
   ) {
     xp += result.xpEarned;
+    addWeeklyXp(result.xpEarned);
     completedLessons += 1;
-    const norm = normalizeDailyActivityStats(dailyStats);
+    const norm = normalizeDailyActivityStats(dailyStats, getEffectiveDateKey());
     dailyStats = {
       ...norm,
       xpEarnedToday: norm.xpEarnedToday + result.xpEarned,
@@ -932,7 +1019,8 @@
       }
     };
     xp += 25;
-    const norm = normalizeDailyActivityStats(dailyStats);
+    addWeeklyXp(25);
+    const norm = normalizeDailyActivityStats(dailyStats, getEffectiveDateKey());
     dailyStats = {
       ...norm,
       xpEarnedToday: norm.xpEarnedToday + 25
@@ -948,9 +1036,17 @@
     return true;
   }
 
+  function handleRefillEnergyWithDiamond(): boolean {
+    if (xp < 250) return false;
+    xp -= 250;
+    energy = 25;
+    sound.playSuccess();
+    return true;
+  }
+
   function handleCompleteDailyChallenge(questId: string, passed: boolean) {
     if (!passed) return;
-    const norm = normalizeDailyActivityStats(dailyStats);
+    const norm = normalizeDailyActivityStats(dailyStats, getEffectiveDateKey());
     if (norm.completedChallengeIds.includes(questId)) return;
     dailyStats = {
       ...norm,
@@ -961,11 +1057,14 @@
   function applyQuestReward(reward: DailyQuestReward) {
     if (reward.energy) energy += reward.energy;
     if (reward.hearts) hearts += reward.hearts;
-    if (reward.xp) xp += reward.xp;
+    if (reward.xp) {
+      xp += reward.xp;
+      addWeeklyXp(reward.xp);
+    }
   }
 
   function handleClaimQuestReward(questId: string, reward: DailyQuestReward) {
-    const norm = normalizeDailyActivityStats(dailyStats);
+    const norm = normalizeDailyActivityStats(dailyStats, getEffectiveDateKey());
     if (norm.claimedQuestIds.includes(questId)) return;
     applyQuestReward(reward);
     dailyStats = {
@@ -977,7 +1076,7 @@
   }
 
   function handleClaimDailyBonusChest() {
-    const norm = normalizeDailyActivityStats(dailyStats);
+    const norm = normalizeDailyActivityStats(dailyStats, getEffectiveDateKey());
     if (norm.bonusChestClaimed || norm.claimedQuestIds.length < DAILY_BONUS_CHEST_REQUIRED_CLAIMS) {
       return;
     }
@@ -1071,6 +1170,7 @@
     } else {
       isFinished = true;
       xp += 20;
+      addWeeklyXp(20);
       completedLessons += 1;
       const norm = normalizeDailyActivityStats(dailyStats);
       dailyStats = {
@@ -1470,7 +1570,21 @@
       }
     })();
 
+    const checkMidnightRefill = () => {
+      const currentDayKey = getEffectiveDateKey();
+      const currentWeekKey = getEffectiveWeekKey();
+      if (currentDayKey !== lastRefillDate) {
+        applyDailyResetForDate(currentDayKey);
+      } else if (currentWeekKey !== weeklyXpWeekKey) {
+        applyWeeklyResetForWeek(currentWeekKey);
+      }
+    };
+    const midnightTimer = setInterval(checkMidnightRefill, 30_000);
+    window.addEventListener('focus', checkMidnightRefill);
+
     return () => {
+      clearInterval(midnightTimer);
+      window.removeEventListener('focus', checkMidnightRefill);
       unsubscribe();
     };
   });
@@ -1496,9 +1610,12 @@
     onboardingProfile = nextOnboarding;
     learningProgress = nextProgress;
     xp = nextStats.xp;
+    weeklyXp = nextStats.weeklyXp ?? 0;
+    weeklyXpWeekKey = nextStats.weeklyXpWeekKey || getEffectiveWeekKey();
     hearts = nextStats.hearts;
     streak = nextStats.streak;
     energy = nextStats.energy;
+    lastRefillDate = nextStats.lastRefillDate || getEffectiveDateKey();
     completedLessons = nextStats.completedLessons;
     correctQuizzes = nextStats.correctQuizzes;
     dailyStats = nextDaily;
@@ -1554,10 +1671,37 @@
       }
       if (cloud.gamification) {
         const g = cloud.gamification;
+        const effectiveToday = getEffectiveDateKey();
+        const effectiveWeekKey = getEffectiveWeekKey();
         if (typeof g.xp === 'number') xp = Math.max(xp, g.xp);
-        if (typeof g.hearts === 'number') hearts = g.hearts;
+        const cloudWeekKey = typeof g.weeklyXpWeekKey === 'string' ? g.weeklyXpWeekKey : '';
+        if (cloudWeekKey === effectiveWeekKey && typeof g.weeklyXp === 'number') {
+          if (weeklyXpWeekKey === effectiveWeekKey) {
+            weeklyXp = Math.max(weeklyXp, Math.max(0, g.weeklyXp));
+          } else {
+            weeklyXp = Math.max(0, g.weeklyXp);
+            weeklyXpWeekKey = effectiveWeekKey;
+          }
+        } else if (weeklyXpWeekKey !== effectiveWeekKey) {
+          weeklyXp = 0;
+          weeklyXpWeekKey = effectiveWeekKey;
+        }
+        if (g.statsVersion === STATS_DEFAULTS_VERSION) {
+          const cloudDate = typeof g.lastRefillDate === 'string' ? g.lastRefillDate : '';
+          if (cloudDate && cloudDate !== effectiveToday) {
+            hearts = Math.max(typeof g.hearts === 'number' ? g.hearts : 5, 5);
+            energy = Math.max(typeof g.energy === 'number' ? g.energy : 25, 25);
+            lastRefillDate = effectiveToday;
+          } else {
+            if (typeof g.hearts === 'number') hearts = g.hearts;
+            if (typeof g.energy === 'number') energy = g.energy;
+          }
+        } else {
+          hearts = 5;
+          energy = 25;
+          lastRefillDate = effectiveToday;
+        }
         if (typeof g.streak === 'number') streak = Math.max(streak, g.streak);
-        if (typeof g.energy === 'number') energy = g.energy;
         if (typeof g.completedLessons === 'number') completedLessons = Math.max(completedLessons, g.completedLessons);
         if (typeof g.correctQuizzes === 'number') correctQuizzes = Math.max(correctQuizzes, g.correctQuizzes);
         if (g.profileTheme && typeof g.profileTheme === 'object') {
@@ -1658,7 +1802,11 @@
       const snapshotOnboarding = onboardingProfile;
       const snapshotProgress = learningProgress;
       const snapshotGamification = {
+        statsVersion: STATS_DEFAULTS_VERSION,
+        lastRefillDate,
         xp,
+        weeklyXp,
+        weeklyXpWeekKey,
         hearts,
         streak,
         energy,
@@ -1683,7 +1831,11 @@
   $effect(() => {
     const scope = currentAccountScope;
     const statsSnapshot: StoredGamificationStats = {
+      statsVersion: STATS_DEFAULTS_VERSION,
+      lastRefillDate,
       xp,
+      weeklyXp,
+      weeklyXpWeekKey,
       hearts,
       streak,
       energy,
@@ -1808,6 +1960,8 @@
     {activeTrackLang}
     supportedLanguageCount={LANGUAGE_OPTIONS.length}
     {xp}
+    {weeklyXp}
+    {weeklyXpWeekKey}
     {hearts}
     {streak}
     {energy}
@@ -1821,8 +1975,9 @@
     onChangeProfileTheme={(nextTheme) => (profileTheme = normalizeProfileTheme(nextTheme))}
     onAnswerOutcome={handlePathAnswerOutcome}
     onRestoreHearts={() => (hearts = 5)}
-    onRestoreEnergy={() => (energy = 5)}
+    onRefillEnergyWithDiamond={handleRefillEnergyWithDiamond}
     onUseEnergyForHearts={handleUseEnergyForHearts}
+    onDebugAdvanceDay={handleDebugAdvanceDay}
     onCompleteDailyChallenge={handleCompleteDailyChallenge}
     onClaimQuestReward={handleClaimQuestReward}
     onClaimDailyBonusChest={handleClaimDailyBonusChest}

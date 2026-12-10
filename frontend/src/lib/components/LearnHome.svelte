@@ -36,6 +36,7 @@
   import {
     countLocalUnreadForUser,
     deriveDefaultUsername,
+    fetchRealLeaderboardUsers,
     loadUserProfileMeta,
     purgeLegacyDummyFriends,
     registerAndHeartbeatUser,
@@ -48,6 +49,13 @@
     type FriendProfile,
     type FriendRequestItem
   } from '../friends';
+  import {
+    buildWeeklyLeaderboardEntries,
+    getNextWeekResetCountdownLabel,
+    getWeekKey,
+    getWeekRangeLabel,
+    getWeekStartMs
+  } from '../leaderboard';
   import {
     buildDiscordThemeStyles,
     DEFAULT_PROFILE_THEME,
@@ -88,6 +96,8 @@
     activeTrackLang: LanguageId;
     supportedLanguageCount?: number;
     xp: number;
+    weeklyXp?: number;
+    weeklyXpWeekKey?: string;
     hearts: number;
     streak: number;
     energy: number;
@@ -101,8 +111,9 @@
     onChangeProfileTheme?: (theme: ProfileThemeConfig) => void;
     onAnswerOutcome: (correct: boolean, isWarmupUnit1: boolean) => void;
     onRestoreHearts: () => void;
-    onRestoreEnergy?: () => void;
+    onRefillEnergyWithDiamond?: () => boolean;
     onUseEnergyForHearts: () => boolean;
+    onDebugAdvanceDay?: () => { dateKey: string; energy: number; hearts: number };
     onCompleteDailyChallenge: (questId: string, passed: boolean) => void;
     onClaimQuestReward: (questId: string, reward: DailyQuestReward) => void;
     onClaimDailyBonusChest: () => void;
@@ -144,6 +155,8 @@
     activeTrackLang,
     supportedLanguageCount = 20,
     xp,
+    weeklyXp = 0,
+    weeklyXpWeekKey = getWeekKey(),
     hearts,
     streak,
     energy,
@@ -157,8 +170,9 @@
     onChangeProfileTheme,
     onAnswerOutcome,
     onRestoreHearts,
-    onRestoreEnergy,
+    onRefillEnergyWithDiamond,
     onUseEnergyForHearts,
+    onDebugAdvanceDay,
     onCompleteDailyChallenge,
     onClaimQuestReward,
     onClaimDailyBonusChest,
@@ -185,6 +199,8 @@
   let isImportRepoView = $state(false);
   let activePathLesson = $state<ActivePathLesson | null>(null);
   let unreadFriendMessages = $state(0);
+  let debugResetNotice = $state('');
+  let sidebarQuestNotice = $state('');
 
   let friendsList = $state<FriendProfile[]>([]);
   let incomingFriendRequests = $state<FriendRequestItem[]>([]);
@@ -194,9 +210,22 @@
   let openFriendRequestsSignal = $state(0);
   let incomingMessageSignal = $state(0);
   let popupFriendRequest = $state<FriendRequestItem | null>(null);
+  let leaderboardScope = $state<'global' | 'friends'>('global');
+  let leaderboardDirectory = $state<FriendProfile[]>([]);
+  let leaderboardLoading = $state(false);
+  let leaderboardCloudAvailable = $state<boolean | null>(null);
   const seenPopupPairIds = new Set<string>();
 
-  const normalizedDailyStats = $derived(normalizeDailyActivityStats(dailyStats));
+  function triggerDebugNextDay() {
+    if (!onDebugAdvanceDay) return;
+    const res = onDebugAdvanceDay();
+    sidebarQuestNotice = '';
+    debugResetNotice = `Simulasi ganti hari (${res.dateKey} 00:00): Energi ${res.energy}, Nyawa ${res.hearts}, Misi Harian diganti!`;
+  }
+
+  const normalizedDailyStats = $derived(
+    normalizeDailyActivityStats(dailyStats, dailyStats.dateKey || undefined)
+  );
   const dailyQuestsList = $derived(buildDailyQuests(normalizedDailyStats));
   const claimableQuestsCount = $derived.by(() => {
     const readyQuests = dailyQuestsList.filter((q) => q.isCompleted && !q.isClaimed).length;
@@ -259,6 +288,8 @@
       profileTheme,
       stats: {
         xp,
+        weeklyXp,
+        weeklyXpWeekKey: weeklyXpWeekKey || getWeekKey(),
         streak,
         energy,
         hearts,
@@ -319,9 +350,42 @@
     }
     profileTheme;
     xp;
+    weeklyXp;
+    weeklyXpWeekKey;
     streak;
     energy;
     void refreshFriendshipsAndPresence(false);
+  });
+
+  const activeLeaderboardWeekKey = $derived(weeklyXpWeekKey || getWeekKey());
+  const activeLeaderboardWeekStartMs = $derived(getWeekStartMs(activeLeaderboardWeekKey));
+
+  async function refreshLeaderboardUsers(showSpinner = false) {
+    if (!isLoggedIn || accountScope === 'guest') {
+      leaderboardDirectory = [];
+      leaderboardCloudAvailable = null;
+      return;
+    }
+    if (showSpinner) {
+      leaderboardLoading = true;
+    }
+    try {
+      const res = await fetchRealLeaderboardUsers(accountScope, activeLeaderboardWeekKey);
+      leaderboardDirectory = res.users;
+      leaderboardCloudAvailable = res.cloudAvailable;
+    } finally {
+      leaderboardLoading = false;
+    }
+  }
+
+  $effect(() => {
+    if (!isLoggedIn || accountScope === 'guest') {
+      leaderboardDirectory = [];
+      return;
+    }
+    if (activeTab === 'leaderboard') {
+      void refreshLeaderboardUsers(leaderboardDirectory.length === 0);
+    }
   });
 
   $effect(() => {
@@ -399,10 +463,29 @@
     activePathLesson = lesson;
   }
 
-  function openWorkspaceImportRepo() {
+  function confirmLeaveActiveLesson(): boolean {
+    if (!activePathLesson) return true;
+    return window.confirm(
+      'Yakin ingin keluar? Progres pertanyaan, Batre Energi, dan Nyawa yang terpakai akan hilang.'
+    );
+  }
+
+  function switchMainTab(
+    nextTab: 'learn' | 'workspace' | 'leaderboard' | 'quests' | 'friends' | 'profile' | 'admin',
+    importRepo: boolean = false
+  ) {
+    if (activePathLesson && !confirmLeaveActiveLesson()) {
+      return;
+    }
+    if (nextTab === 'workspace') {
+      isImportRepoView = importRepo;
+    }
     activePathLesson = null;
-    isImportRepoView = true;
-    activeTab = 'workspace';
+    activeTab = nextTab;
+  }
+
+  function openWorkspaceImportRepo() {
+    switchMainTab('workspace', true);
   }
 
   $effect(() => {
@@ -500,13 +583,56 @@
   });
 
   const leaderboardEntries = $derived.by(() => {
-    const base = [
-      { name: 'Raka Pratama', xp: 480, initial: 'R', badgeBg: 'bg-orange-100 text-orange-600', isMe: false },
-      { name: 'Sinta Wijaya', xp: 340, initial: 'S', badgeBg: 'bg-sky-100 text-sky-600', isMe: false },
-      { name: primaryAccount ? primaryAccount.name : 'Kamu', xp, initial: 'K', badgeBg: 'bg-emerald-100 text-emerald-600', isMe: true },
-      { name: 'Bima Saputra', xp: 95, initial: 'B', badgeBg: 'bg-purple-100 text-purple-600', isMe: false }
-    ];
-    return [...base].sort((a, b) => b.xp - a.xp);
+    const mergedMap = new Map<string, FriendProfile>();
+    for (const u of leaderboardDirectory) {
+      mergedMap.set(u.id, u);
+    }
+    for (const f of friendsList) {
+      const prev = mergedMap.get(f.id);
+      mergedMap.set(f.id, !prev || f.lastActiveAt >= prev.lastActiveAt ? f : prev);
+    }
+
+    if (isLoggedIn && accountScope !== 'guest') {
+      const meta = loadUserProfileMeta(accountScope);
+      const displayName = primaryAccount?.name || 'Pengguna ExCode';
+      const username =
+        meta.username ||
+        deriveDefaultUsername(displayName, appUser?.email || '', githubUser?.login || '', accountScope);
+      mergedMap.set(accountScope, {
+        id: accountScope,
+        username,
+        displayName,
+        email: appUser?.email || '',
+        avatarUrl: primaryAccount?.avatar || '',
+        status: 'online',
+        lastActiveAt: Date.now(),
+        bio: meta.bio || 'Aktif belajar di ExCode.',
+        badges: ['Pembelajar ExCode'],
+        profileTheme,
+        stats: {
+          xp,
+          weeklyXp,
+          weeklyXpWeekKey: activeLeaderboardWeekKey,
+          streak,
+          energy,
+          hearts,
+          completedLessons,
+          correctQuizzes,
+          accuracyPercent: correctQuizzes > 0 ? Math.min(99, 75 + correctQuizzes) : 85,
+          favoriteLanguage: activeTrackLang,
+          rankTitle: xp >= 400 ? 'Arsitek Kode' : xp >= 200 ? 'Analis Alur' : 'Perintis Kode'
+        }
+      });
+    }
+
+    return buildWeeklyLeaderboardEntries({
+      users: Array.from(mergedMap.values()),
+      currentUserId: accountScope,
+      friendIds: new Set(friendsList.map((f) => f.id)),
+      activeWeekKey: activeLeaderboardWeekKey,
+      activeWeekStartMs: activeLeaderboardWeekStartMs,
+      scope: leaderboardScope
+    });
   });
 </script>
 
@@ -520,10 +646,7 @@
 
     <nav class="flex flex-col gap-2 flex-1">
       <button
-        onclick={() => {
-          activePathLesson = null;
-          activeTab = 'learn';
-        }}
+        onclick={() => switchMainTab('learn')}
         class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'learn'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
@@ -533,10 +656,7 @@
       </button>
 
       <button
-        onclick={() => {
-          isImportRepoView = false;
-          activeTab = 'workspace';
-        }}
+        onclick={() => switchMainTab('workspace', false)}
         class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'workspace'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
@@ -547,7 +667,7 @@
 
       {#if isLoggedIn}
         <button
-          onclick={() => (activeTab = 'leaderboard')}
+          onclick={() => switchMainTab('leaderboard')}
           class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'leaderboard'
             ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
             : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
@@ -558,7 +678,7 @@
       {/if}
 
       <button
-        onclick={() => (activeTab = 'quests')}
+        onclick={() => switchMainTab('quests')}
         class="flex items-center justify-between gap-2 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'quests'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
@@ -575,7 +695,7 @@
       </button>
 
       <button
-        onclick={() => (activeTab = 'friends')}
+        onclick={() => switchMainTab('friends')}
         class="flex items-center justify-between gap-2 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'friends'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
@@ -592,7 +712,7 @@
       </button>
 
       <button
-        onclick={() => (activeTab = 'profile')}
+        onclick={() => switchMainTab('profile')}
         class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'profile'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
@@ -603,7 +723,7 @@
 
       {#if userRole === 'admin'}
         <button
-          onclick={() => (activeTab = 'admin')}
+          onclick={() => switchMainTab('admin')}
           class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'admin'
             ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
             : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
@@ -618,7 +738,7 @@
     <div class="pt-4 border-t-2 border-gray-100 px-2">
       <button
         onclick={() => {
-          if (primaryAccount) activeTab = 'profile';
+          if (primaryAccount) switchMainTab('profile');
           else openWorkspaceImportRepo();
         }}
         class="w-full flex items-center gap-3 p-2.5 rounded-xl bg-gray-50 hover:bg-gray-100 border-2 border-gray-200 transition-colors cursor-pointer text-left"
@@ -668,6 +788,16 @@
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
         {hearts}
       </span>
+      {#if onDebugAdvanceDay}
+        <button
+          type="button"
+          onclick={triggerDebugNextDay}
+          class="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[10px] font-black cursor-pointer"
+          title="Debug: Simulasi ganti hari (00:00) untuk uji refill Energi & Nyawa"
+        >
+          🧪 +1 Hari
+        </button>
+      {/if}
     </div>
   </div>
 
@@ -681,9 +811,10 @@
             languageLabel={curriculum.languageLabel}
             {hearts}
             {energy}
+            {xp}
             {onAnswerOutcome}
             {onRestoreHearts}
-            {onRestoreEnergy}
+            {onRefillEnergyWithDiamond}
             {onUseEnergyForHearts}
             onComplete={(result) => {
               const finishedLesson = activePathLesson!;
@@ -1165,38 +1296,115 @@
             </div>
           </div>
         {:else}
-        <div class="duo-card p-6">
-          <div class="flex items-center justify-between mb-5">
+        <div class="duo-card p-6 bg-white space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 class="text-2xl font-black text-gray-800">Papan Skor Mingguan</h2>
-              <p class="text-xs font-bold text-gray-400">Kumpulkan XP dengan membedah kode dan menjawab kuis!</p>
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-2xl font-black text-gray-800">Papan Skor Mingguan</h2>
+                <span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[11px] font-black">
+                  Reset {getNextWeekResetCountdownLabel()}
+                </span>
+              </div>
+              <p class="text-xs font-bold text-gray-400 mt-1">
+                Periode {getWeekRangeLabel(activeLeaderboardWeekKey)} • Diurutkan dari EXP mingguan terbesar (reset tiap Senin 00:00).
+              </p>
             </div>
-            <img src={iconMedal} alt="" class="w-10 h-10 object-contain" />
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                onclick={() => refreshLeaderboardUsers(true)}
+                disabled={leaderboardLoading}
+                class="duo-btn duo-outline px-3 py-1.5 text-xs bg-white!"
+              >
+                {leaderboardLoading ? 'Memuat...' : 'Segarkan'}
+              </button>
+              <img src={iconMedal} alt="" class="w-10 h-10 object-contain shrink-0" />
+            </div>
           </div>
 
-          <div class="space-y-3">
-            {#each leaderboardEntries as entry, i}
-              <div class="flex items-center justify-between p-3.5 rounded-2xl border-2 {entry.isMe ? 'bg-[#ddf4ff] border-[#84d8ff]' : 'bg-white border-gray-200'}">
-                <div class="flex items-center gap-3">
-                  <span class="w-7 text-center font-black text-sm {i === 0 ? 'text-amber-500' : 'text-gray-400'}">#{i + 1}</span>
-                  {#if entry.isMe}
-                    <UserAvatar
-                      src={primaryAccount?.avatar}
-                      alt={entry.name}
-                      sizeClass="w-8 h-8"
-                      borderClass="border border-sky-300"
-                    />
-                  {:else}
-                    <div class="w-8 h-8 rounded-full {entry.badgeBg} flex items-center justify-center font-black text-xs shrink-0">
-                      {entry.initial}
-                    </div>
-                  {/if}
-                  <span class="font-black text-sm text-gray-800">{entry.name}</span>
-                </div>
-                <span class="font-black text-sm text-sky-600">{entry.xp} XP</span>
-              </div>
-            {/each}
+          <!-- Switcher Global vs Teman -->
+          <div class="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-gray-100 border-2 border-gray-200">
+            <button
+              type="button"
+              onclick={() => (leaderboardScope = 'global')}
+              class="py-2 px-3 rounded-xl text-xs font-black transition-all cursor-pointer {leaderboardScope === 'global'
+                ? 'bg-white text-[#1899d6] shadow-xs border border-sky-200'
+                : 'text-gray-500 hover:text-gray-700'}"
+            >
+              🌍 Global ({leaderboardScope === 'global' ? leaderboardEntries.length : Math.max(1, leaderboardDirectory.length)})
+            </button>
+            <button
+              type="button"
+              onclick={() => (leaderboardScope = 'friends')}
+              class="py-2 px-3 rounded-xl text-xs font-black transition-all cursor-pointer {leaderboardScope === 'friends'
+                ? 'bg-white text-[#58a700] shadow-xs border border-emerald-200'
+                : 'text-gray-500 hover:text-gray-700'}"
+            >
+              👥 Teman ({friendsList.length + (isLoggedIn ? 1 : 0)})
+            </button>
           </div>
+
+          {#if leaderboardScope === 'global' && leaderboardCloudAvailable === false}
+            <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800">
+              Menampilkan daftar pengguna yang terhubung di server lokal/perangkat ini. Login dengan Google/GitHub Firebase agar seluruh pengguna di excode.biz.id tersinkronisasi penuh.
+            </div>
+          {/if}
+
+          {#if leaderboardLoading && leaderboardEntries.length <= 1}
+            <div class="py-8 text-center text-xs font-bold text-gray-400">
+              Mengambil peringkat pengguna nyata dari ExCode...
+            </div>
+          {:else}
+            <div class="space-y-3">
+              {#each leaderboardEntries as entry, i}
+                <div class="flex items-center justify-between gap-3 p-3.5 rounded-2xl border-2 {entry.isMe ? 'bg-[#ddf4ff] border-[#84d8ff]' : i === 0 && entry.weeklyXp > 0 ? 'bg-amber-50/70 border-amber-300' : 'bg-white border-gray-200'}">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <span class="w-8 text-center font-black text-sm shrink-0 {i === 0 ? 'text-amber-500 text-base' : i === 1 ? 'text-slate-500' : i === 2 ? 'text-orange-500' : 'text-gray-400'}">
+                      {i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`}
+                    </span>
+                    <UserAvatar
+                      src={entry.avatarUrl || undefined}
+                      alt={entry.name}
+                      sizeClass="w-9 h-9"
+                      borderClass={entry.isMe ? 'border-2 border-sky-400' : 'border border-gray-200'}
+                    />
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="font-black text-sm text-gray-800 truncate">{entry.name}</span>
+                        {#if entry.isMe}
+                          <span class="px-1.5 py-0.5 rounded-full bg-sky-200/80 text-[#1899d6] text-[10px] font-black">Kamu</span>
+                        {:else if entry.isFriend}
+                          <span class="px-1.5 py-0.5 rounded-full bg-emerald-100 text-[#58a700] text-[10px] font-black">Teman</span>
+                        {/if}
+                      </div>
+                      <p class="text-[11px] font-bold text-gray-400 truncate">
+                        {#if entry.username}@{entry.username} • {/if}{entry.rankTitle}
+                      </p>
+                    </div>
+                  </div>
+                  <div class="text-right shrink-0">
+                    <p class="font-black text-sm text-sky-600">{entry.weeklyXp} EXP</p>
+                    <p class="text-[10px] font-bold text-gray-400">Total {entry.totalXp} EXP</p>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {/if}
+
+          {#if leaderboardScope === 'friends' && friendsList.length === 0}
+            <div class="p-4 rounded-2xl bg-gray-50 border-2 border-dashed border-gray-200 flex flex-wrap items-center justify-between gap-3">
+              <p class="text-xs font-bold text-gray-500">
+                Belum ada teman ditambahkan. Tambahkan teman untuk bersaing di papan skor mingguan khusus teman!
+              </p>
+              <button
+                type="button"
+                onclick={() => (activeTab = 'friends')}
+                class="duo-btn duo-green px-4 py-2 text-xs shrink-0"
+              >
+                Cari Teman →
+              </button>
+            </div>
+          {/if}
         </div>
         {/if}
       {:else if activeTab === 'quests'}
@@ -1207,6 +1415,7 @@
           dailyStats={normalizedDailyStats}
           {onAnswerOutcome}
           {onRestoreHearts}
+          {onRefillEnergyWithDiamond}
           {onUseEnergyForHearts}
           {onCompleteDailyChallenge}
           {onClaimQuestReward}
@@ -1562,24 +1771,44 @@
   <!-- ================= RIGHT SIDEBAR (STATS, GITHUB CARD, DAILY QUESTS) ================= -->
   {#if activeTab !== 'workspace' && activeTab !== 'admin' && activeTab !== 'friends'}
   <aside class="hidden lg:flex lg:w-96 shrink-0 flex-col gap-5 py-6 pr-6">
-    <!-- Top Gamification Stats Row -->
-    <div class="flex items-center justify-end gap-4 px-2 py-1">
-      <div class="flex items-center gap-1.5 font-black text-sm text-orange-500" title="Streak">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2.2c.3 2.5-.8 4.4-2.1 5.9C9.8 9.9 9 11.4 9 13.5a3 3 0 0 0 6 0c0-1.1-.4-2.2-1.1-3.1 2.7 1.1 4.6 3.7 4.6 6.8a6.5 6.5 0 1 1-13 0c0-4.2 3.1-7.8 5.2-10.3 1.1-1.3 2.1-2.8 2.8-4.7z"/></svg>
-        <span>{streak}</span>
+    <!-- Top Gamification Stats Row + Tombol Debug Ganti Hari -->
+    <div class="space-y-2">
+      <div class="flex items-center justify-end gap-4 px-2 py-1">
+        <div class="flex items-center gap-1.5 font-black text-sm text-orange-500" title="Streak">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 2.2c.3 2.5-.8 4.4-2.1 5.9C9.8 9.9 9 11.4 9 13.5a3 3 0 0 0 6 0c0-1.1-.4-2.2-1.1-3.1 2.7 1.1 4.6 3.7 4.6 6.8a6.5 6.5 0 1 1-13 0c0-4.2 3.1-7.8 5.2-10.3 1.1-1.3 2.1-2.8 2.8-4.7z"/></svg>
+          <span>{streak}</span>
+        </div>
+        <div class="flex items-center gap-1.5 font-black text-sm text-amber-500" title="Batre Energi">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M16 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2zm4 3v4h1a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-1zm-9.5-1.5L7.5 13H10l-.5 3.5 3-4.5H10l.5-3.5z"/></svg>
+          <span>{energy}</span>
+        </div>
+        <div class="flex items-center gap-1.5 font-black text-sm text-sky-500" title="Total EXP">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12l4 6-10 12L2 9l4-6z"/></svg>
+          <span>{xp}</span>
+        </div>
+        <div class="flex items-center gap-1.5 font-black text-sm text-red-500" title="Nyawa">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+          <span>{hearts}</span>
+        </div>
       </div>
-      <div class="flex items-center gap-1.5 font-black text-sm text-amber-500" title="Batre Energi">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M16 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2zm4 3v4h1a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-1zm-9.5-1.5L7.5 13H10l-.5 3.5 3-4.5H10l.5-3.5z"/></svg>
-        <span>{energy}</span>
-      </div>
-      <div class="flex items-center gap-1.5 font-black text-sm text-sky-500" title="Total EXP">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12l4 6-10 12L2 9l4-6z"/></svg>
-        <span>{xp}</span>
-      </div>
-      <div class="flex items-center gap-1.5 font-black text-sm text-red-500" title="Nyawa">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
-        <span>{hearts}</span>
-      </div>
+
+      {#if onDebugAdvanceDay}
+        <div class="flex flex-col items-end gap-1.5 px-2">
+          <button
+            type="button"
+            onclick={triggerDebugNextDay}
+            class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border-2 border-amber-300 text-amber-800 text-[11px] font-black transition-colors cursor-pointer"
+            title="Simulasi pergantian hari ke jam 00:00 untuk menguji refill Batre Energi & Nyawa"
+          >
+            🧪 Debug: Simulasi Ganti Hari (00:00)
+          </button>
+          {#if debugResetNotice}
+            <p class="text-[11px] font-bold text-[#58a700] bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1 text-right">
+              {debugResetNotice}
+            </p>
+          {/if}
+        </div>
+      {/if}
     </div>
 
     <!-- Card 1: Hubungkan GitHub (menampilkan sapaan & foto dari profil singkat) -->
@@ -1643,6 +1872,7 @@
             onclick={() => {
               if (readyToClaim) {
                 onClaimQuestReward(quest.id, quest.reward);
+                sidebarQuestNotice = `Hadiah "${quest.title}" diklaim: ${formatRewardParts(quest.reward).join(', ')}!`;
               } else {
                 activeTab = 'quests';
               }
@@ -1650,13 +1880,13 @@
             class="w-full text-left flex items-center justify-between gap-3 group cursor-pointer bg-transparent border-0 p-0"
           >
             <div class="flex-1 min-w-0 space-y-1.5">
-              <div class="flex items-center justify-between gap-1.5">
+              <div class="space-y-0.5">
                 <p class="text-sm font-black text-gray-800 truncate group-hover:text-[#1899d6] transition-colors">
                   {quest.title}
                 </p>
-                <span class="text-[10px] font-black text-amber-600 shrink-0">
-                  {formatRewardParts(quest.reward)[0]}
-                </span>
+                <p class="text-[10px] font-extrabold text-amber-600 leading-tight truncate">
+                  {formatRewardParts(quest.reward).join(' • ')}
+                </p>
               </div>
               <div class="relative w-full h-5 bg-gray-200 rounded-full overflow-hidden">
                 <div
@@ -1684,6 +1914,12 @@
         {/each}
       </div>
 
+      {#if sidebarQuestNotice}
+        <p class="mt-3 text-[11px] font-black text-[#468700] bg-[#d7ffb8] border border-[#58cc02] rounded-xl px-2.5 py-1.5">
+          {sidebarQuestNotice}
+        </p>
+      {/if}
+
       <button
         type="button"
         onclick={() => (activeTab = 'quests')}
@@ -1697,15 +1933,15 @@
 
   <!-- ================= MOBILE BOTTOM NAVIGATION ================= -->
   <nav class="flex md:hidden fixed bottom-0 inset-x-0 bg-white border-t-2 border-gray-200 px-2 py-2 justify-around z-20">
-    <button onclick={() => (activeTab = 'learn')} class="flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'learn' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
+    <button onclick={() => switchMainTab('learn')} class="flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'learn' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
       <img src={iconBook} alt="" class="w-6 h-6 object-contain" />
       <span>Belajar</span>
     </button>
-    <button onclick={() => { isImportRepoView = false; activeTab = 'workspace'; }} class="flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'workspace' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
+    <button onclick={() => switchMainTab('workspace', false)} class="flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'workspace' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
       <img src={iconChecklist} alt="" class="w-6 h-6 object-contain" />
       <span>Bedah</span>
     </button>
-    <button onclick={() => (activeTab = 'quests')} class="relative flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'quests' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
+    <button onclick={() => switchMainTab('quests')} class="relative flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'quests' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
       <img src={iconMountain} alt="" class="w-6 h-6 object-contain" />
       <span>Misi</span>
       {#if claimableQuestsCount > 0}
@@ -1714,7 +1950,7 @@
         </span>
       {/if}
     </button>
-    <button onclick={() => (activeTab = 'friends')} class="relative flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'friends' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
+    <button onclick={() => switchMainTab('friends')} class="relative flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'friends' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
       <img src={iconFriends} alt="" class="w-6 h-6 object-contain" />
       <span>Teman</span>
       {#if unreadFriendMessages > 0}
@@ -1723,7 +1959,7 @@
         </span>
       {/if}
     </button>
-    <button onclick={() => (activeTab = 'profile')} class="flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'profile' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
+    <button onclick={() => switchMainTab('profile')} class="flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'profile' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
       <img src={iconProfile} alt="" class="w-6 h-6 object-contain" />
       <span>Profil</span>
     </button>

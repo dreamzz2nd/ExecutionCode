@@ -61,8 +61,10 @@ export function createEmptyDailyActivityStats(dateKey = getLocalDateKey()): Dail
   };
 }
 
-export function normalizeDailyActivityStats(raw?: Partial<DailyActivityStats> | null): DailyActivityStats {
-  const today = getLocalDateKey();
+export function normalizeDailyActivityStats(
+  raw?: Partial<DailyActivityStats> | null,
+  today: string = getLocalDateKey()
+): DailyActivityStats {
   if (!raw || raw.dateKey !== today) {
     return createEmptyDailyActivityStats(today);
   }
@@ -240,8 +242,194 @@ console.log(hitungTotalXP([20, 30, 50]));`
   }
 };
 
+interface DummyProgressMissionTemplate {
+  id: string;
+  metric: 'correctQuizzesToday' | 'lessonsCompletedToday' | 'xpEarnedToday';
+  title: string;
+  description: string;
+  target: number;
+  accent: DailyQuestItem['accent'];
+}
+
+const DUMMY_QUIZ_MISSIONS: DummyProgressMissionTemplate[] = [
+  {
+    id: 'quest-learn-quiz-3',
+    metric: 'correctQuizzesToday',
+    title: 'Jawab 3 Kuis Benar',
+    description: 'Kumpulkan 3 jawaban benar di menu Pembelajaran.',
+    target: 3,
+    accent: 'emerald'
+  },
+  {
+    id: 'quest-learn-quiz-5',
+    metric: 'correctQuizzesToday',
+    title: 'Jawab 5 Kuis Benar',
+    description: 'Raih 5 jawaban benar saat latihan di menu Pembelajaran.',
+    target: 5,
+    accent: 'sky'
+  },
+  {
+    id: 'quest-learn-quiz-8',
+    metric: 'correctQuizzesToday',
+    title: 'Sniper Kode: 8 Jawaban Benar',
+    description: 'Jawab 8 soal dengan tepat di menu Pembelajaran hari ini.',
+    target: 8,
+    accent: 'amber'
+  }
+];
+
+const DUMMY_LESSON_MISSIONS: DummyProgressMissionTemplate[] = [
+  {
+    id: 'quest-learn-lesson-1',
+    metric: 'lessonsCompletedToday',
+    title: 'Tuntaskan 1 Pelajaran',
+    description: 'Selesaikan 1 level di Peta Belajar hari ini.',
+    target: 1,
+    accent: 'amber'
+  },
+  {
+    id: 'quest-learn-lesson-2',
+    metric: 'lessonsCompletedToday',
+    title: 'Maraton 2 Pelajaran',
+    description: 'Selesaikan 2 level di menu Pembelajaran hari ini.',
+    target: 2,
+    accent: 'emerald'
+  },
+  {
+    id: 'quest-learn-lesson-3',
+    metric: 'lessonsCompletedToday',
+    title: 'Juara Belajar: 3 Pelajaran',
+    description: 'Tuntaskan 3 materi atau level Pembelajaran hari ini.',
+    target: 3,
+    accent: 'rose'
+  }
+];
+
+const DUMMY_PERMATA_MISSIONS: DummyProgressMissionTemplate[] = [
+  {
+    id: 'quest-learn-xp-30',
+    metric: 'xpEarnedToday',
+    title: 'Kumpulkan 30 Permata',
+    description: 'Raih minimal 30 Permata dari latihan di Pembelajaran.',
+    target: 30,
+    accent: 'sky'
+  },
+  {
+    id: 'quest-learn-xp-45',
+    metric: 'xpEarnedToday',
+    title: 'Panen 45 Permata',
+    description: 'Selesaikan level Pembelajaran hingga terkumpul 45 Permata.',
+    target: 45,
+    accent: 'amber'
+  },
+  {
+    id: 'quest-learn-xp-80',
+    metric: 'xpEarnedToday',
+    title: 'Kolektor 80 Permata',
+    description: 'Kumpulkan 80 Permata dari progres belajar hari ini.',
+    target: 80,
+    accent: 'emerald'
+  }
+];
+
+function hashSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function createSeededRng(seedStr: string): () => number {
+  let state = hashSeed(seedStr) || 1;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function getDayIndexFromKey(dateKey: string): number {
+  const parsed = Date.parse(`${dateKey}T00:00:00Z`);
+  if (!Number.isFinite(parsed)) return 0;
+  return Math.floor(parsed / 86_400_000);
+}
+
+function buildDailyRandomizedRewards(dateKey: string, missionIds: string[]): DailyQuestReward[] {
+  const rng = createSeededRng(`rewards:${dateKey}:${missionIds.join(',')}`);
+  const guaranteedTypes: Array<'xp' | 'hearts' | 'energy'> = ['xp', 'hearts', 'energy'];
+
+  // Acak urutan jaminan jenis hadiah agar ketiga jenis selalu muncul setiap hari
+  for (let i = guaranteedTypes.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [guaranteedTypes[i], guaranteedTypes[j]] = [guaranteedTypes[j], guaranteedTypes[i]];
+  }
+
+  return missionIds.map((_, idx) => {
+    const primary = guaranteedTypes[idx];
+    const reward: DailyQuestReward = {};
+
+    const includeXp = primary === 'xp' || rng() < 0.65;
+    const includeHearts = primary === 'hearts' || rng() < 0.55;
+    const includeEnergy = primary === 'energy' || rng() < 0.65;
+
+    if (includeXp) {
+      const steps = Math.floor(rng() * 10); // 0..9 -> 15..60 Permata
+      reward.xp = 15 + steps * 5;
+    }
+    if (includeHearts) {
+      reward.hearts = 1 + Math.floor(rng() * 2); // 1..2 Nyawa
+    }
+    if (includeEnergy) {
+      reward.energy = 1 + Math.floor(rng() * 3); // 1..3 Batre Energi
+    }
+    return reward;
+  });
+}
+
 export function buildDailyQuests(stats: DailyActivityStats): DailyQuestItem[] {
-  const norm = normalizeDailyActivityStats(stats);
+  const activeDateKey = stats.dateKey || getLocalDateKey();
+  const norm = normalizeDailyActivityStats(stats, activeDateKey);
+  const dayIndex = Math.abs(getDayIndexFromKey(activeDateKey));
+  const dayRng = createSeededRng(`missions:${activeDateKey}`);
+
+  // Pilih 1 misi per kategori & pastikan selalu bergeser saat tanggal berubah (termasuk tombol Debug)
+  const pickedTemplates: DummyProgressMissionTemplate[] = [
+    DUMMY_QUIZ_MISSIONS[(dayIndex + Math.floor(dayRng() * 2)) % DUMMY_QUIZ_MISSIONS.length],
+    DUMMY_LESSON_MISSIONS[(dayIndex + Math.floor(dayRng() * 2)) % DUMMY_LESSON_MISSIONS.length],
+    DUMMY_PERMATA_MISSIONS[(dayIndex + Math.floor(dayRng() * 2)) % DUMMY_PERMATA_MISSIONS.length]
+  ];
+
+  // Rotasi urutan tampilan 3 misi berdasarkan hari
+  const rotateBy = dayIndex % pickedTemplates.length;
+  const orderedTemplates = [
+    ...pickedTemplates.slice(rotateBy),
+    ...pickedTemplates.slice(0, rotateBy)
+  ];
+
+  const randomizedRewards = buildDailyRandomizedRewards(
+    activeDateKey,
+    orderedTemplates.map((m) => m.id)
+  );
+
+  const dailyProgressQuests: DailyQuestItem[] = orderedTemplates.map((tpl, idx) => {
+    const rawProgress = norm[tpl.metric];
+    return {
+      id: tpl.id,
+      title: tpl.title,
+      description: tpl.description,
+      category: 'progress',
+      accent: tpl.accent,
+      reward: randomizedRewards[idx],
+      target: tpl.target,
+      progress: Math.min(tpl.target, rawProgress),
+      isCompleted: rawProgress >= tpl.target,
+      isClaimed: norm.claimedQuestIds.includes(tpl.id),
+      actionTarget: 'learn'
+    };
+  });
 
   const mkChallengeQuest = (
     id: string,
@@ -279,6 +467,7 @@ export function buildDailyQuests(stats: DailyActivityStats): DailyQuestItem[] {
   };
 
   return [
+    ...dailyProgressQuests,
     mkChallengeQuest(
       'quest-challenge-energy',
       'Tantangan Batre Energi',
@@ -295,50 +484,11 @@ export function buildDailyQuests(stats: DailyActivityStats): DailyQuestItem[] {
     ),
     mkChallengeQuest(
       'quest-challenge-xp',
-      'Tantangan EXP Ekstra',
-      'Analisis memori variabel & bug untuk bonus EXP melimpah.',
+      'Tantangan Permata Ekstra',
+      'Analisis memori variabel & bug untuk bonus Permata melimpah.',
       'sky',
       { xp: 60 }
-    ),
-    {
-      id: 'quest-progress-quizzes',
-      title: 'Jawab 3 Kuis dengan Benar',
-      description: 'Kumpulkan 3 jawaban benar di Peta Belajar atau Tantangan.',
-      category: 'progress',
-      accent: 'emerald',
-      reward: { energy: 1, xp: 25 },
-      target: 3,
-      progress: Math.min(3, norm.correctQuizzesToday),
-      isCompleted: norm.correctQuizzesToday >= 3,
-      isClaimed: norm.claimedQuestIds.includes('quest-progress-quizzes'),
-      actionTarget: 'learn'
-    },
-    {
-      id: 'quest-progress-steps',
-      title: 'Bedah 8 Langkah Alur Kode',
-      description: 'Jalankan eksekusi langkah kode di menu Bedah Kode.',
-      category: 'progress',
-      accent: 'sky',
-      reward: { hearts: 1, energy: 1 },
-      target: 8,
-      progress: Math.min(8, norm.codeStepsToday),
-      isCompleted: norm.codeStepsToday >= 8,
-      isClaimed: norm.claimedQuestIds.includes('quest-progress-steps'),
-      actionTarget: 'workspace'
-    },
-    {
-      id: 'quest-progress-lesson',
-      title: 'Tuntaskan 1 Pelajaran Hari Ini',
-      description: 'Selesaikan 1 level di Peta Belajar atau 1 file di Bedah Kode.',
-      category: 'progress',
-      accent: 'amber',
-      reward: { xp: 45, energy: 1 },
-      target: 1,
-      progress: Math.min(1, norm.lessonsCompletedToday),
-      isCompleted: norm.lessonsCompletedToday >= 1,
-      isClaimed: norm.claimedQuestIds.includes('quest-progress-lesson'),
-      actionTarget: 'learn'
-    }
+    )
   ];
 }
 
@@ -352,8 +502,8 @@ export const DAILY_BONUS_CHEST_REQUIRED_CLAIMS = 3;
 
 export function formatRewardParts(reward: DailyQuestReward): string[] {
   const parts: string[] = [];
-  if (reward.energy) parts.push(`+${reward.energy} Batre Energi`);
+  if (reward.xp) parts.push(`+${reward.xp} Permata`);
   if (reward.hearts) parts.push(`+${reward.hearts} Nyawa`);
-  if (reward.xp) parts.push(`+${reward.xp} EXP`);
+  if (reward.energy) parts.push(`+${reward.energy} Batre Energi`);
   return parts;
 }

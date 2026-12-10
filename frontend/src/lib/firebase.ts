@@ -234,6 +234,8 @@ export interface CloudUserRecord {
   };
   stats: {
     xp: number;
+    weeklyXp?: number;
+    weeklyXpWeekKey?: string;
     streak: number;
     energy: number;
     hearts: number;
@@ -325,6 +327,10 @@ export async function listAllCloudUsers(): Promise<CloudUserRecord[] | null> {
   }
 }
 
+export async function listCloudLeaderboardUsers(): Promise<CloudUserRecord[] | null> {
+  return listAllCloudUsers();
+}
+
 export async function updateCloudUserAdminFields(
   userId: string,
   fields: { role?: 'admin' | 'user'; active?: boolean }
@@ -338,7 +344,6 @@ export async function updateCloudUserAdminFields(
     return false;
   }
 }
-
 export async function fetchCloudUsersByIds(userIds: string[]): Promise<Record<string, CloudUserRecord>> {
   const result: Record<string, CloudUserRecord> = {};
   const unique = Array.from(new Set(userIds.filter(Boolean)));

@@ -16,7 +16,7 @@ export interface Unit1LessonSpec {
   xpReward: number;
   minCorrectToPass: number;
   material: LessonMaterialSection;
-  questions: [CurriculumQuestion, CurriculumQuestion, CurriculumQuestion];
+  questions: CurriculumQuestion[];
 }
 
 export const UNIT1_BY_LANGUAGE: Record<string, [Unit1LessonSpec, Unit1LessonSpec, Unit1LessonSpec]> = {

@@ -12,6 +12,8 @@ import (
 
 type FriendStats struct {
 	XP               int    `json:"xp"`
+	WeeklyXP         int    `json:"weekly_xp"`
+	WeeklyXPWeekKey  string `json:"weekly_xp_week_key,omitempty"`
 	Streak           int    `json:"streak"`
 	Energy           int    `json:"energy"`
 	Hearts           int    `json:"hearts"`
@@ -154,6 +156,33 @@ func registerFriendsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/friends/respond", enableCORS(handleFriendsRespond))
 	mux.HandleFunc("/api/friends/messages", enableCORS(handleFriendsMessages))
 	mux.HandleFunc("/api/friends/stream", enableCORS(handleFriendsStream))
+	mux.HandleFunc("/api/leaderboard", enableCORS(handleLeaderboard))
+}
+
+func currentISOWeekStart(now time.Time) time.Time {
+	local := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	weekday := int(local.Weekday()) // 0 = Sunday, 1 = Monday
+	diffToMonday := 1 - weekday
+	if weekday == 0 {
+		diffToMonday = -6
+	}
+	return local.AddDate(0, 0, diffToMonday)
+}
+
+func effectiveWeeklyXP(p FriendProfile, activeWeekKey string, activeWeekStartMs int64) int {
+	if p.Stats.WeeklyXPWeekKey != "" {
+		if p.Stats.WeeklyXPWeekKey == activeWeekKey {
+			if p.Stats.WeeklyXP > 0 {
+				return p.Stats.WeeklyXP
+			}
+			return 0
+		}
+		return 0
+	}
+	if p.LastActiveAt >= activeWeekStartMs && p.Stats.XP > 0 {
+		return p.Stats.XP
+	}
+	return 0
 }
 
 func handleFriendsStream(w http.ResponseWriter, r *http.Request) {
@@ -215,6 +244,58 @@ func handleFriendsStream(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+func handleLeaderboard(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		sendJSON(w, http.StatusMethodNotAllowed, Response{Success: false, Message: "Metode harus GET"})
+		return
+	}
+
+	now := time.Now()
+	nowMs := now.UnixMilli()
+	monday := currentISOWeekStart(now)
+	activeWeekKey := strings.TrimSpace(r.URL.Query().Get("week_key"))
+	if activeWeekKey == "" {
+		activeWeekKey = monday.Format("2006-01-02")
+	}
+	activeWeekStartMs := monday.UnixMilli()
+	if parsed, err := time.ParseInLocation("2006-01-02", activeWeekKey, now.Location()); err == nil {
+		activeWeekStartMs = parsed.UnixMilli()
+	}
+
+	friendsStore.RLock()
+	users := make([]FriendProfile, 0, len(friendsStore.directory))
+	for _, p := range friendsStore.directory {
+		live := computeLiveStatus(p, nowMs)
+		live.Stats.WeeklyXP = effectiveWeeklyXP(live, activeWeekKey, activeWeekStartMs)
+		live.Stats.WeeklyXPWeekKey = activeWeekKey
+		users = append(users, live)
+	}
+	friendsStore.RUnlock()
+
+	sort.Slice(users, func(i, j int) bool {
+		if users[i].Stats.WeeklyXP != users[j].Stats.WeeklyXP {
+			return users[i].Stats.WeeklyXP > users[j].Stats.WeeklyXP
+		}
+		if users[i].Stats.XP != users[j].Stats.XP {
+			return users[i].Stats.XP > users[j].Stats.XP
+		}
+		return users[i].DisplayName < users[j].DisplayName
+	})
+
+	if len(users) > 100 {
+		users = users[:100]
+	}
+
+	sendJSON(w, http.StatusOK, Response{
+		Success: true,
+		Message: "Papan skor mingguan dimuat",
+		Data: map[string]any{
+			"week_key": activeWeekKey,
+			"users":    users,
+		},
+	})
 }
 
 func handleFriendsList(w http.ResponseWriter, r *http.Request) {

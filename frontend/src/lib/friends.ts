@@ -227,8 +227,57 @@ function saveSharedFriendships(map: Record<string, CloudFriendshipRecord>): void
 }
 
 export function upsertLocalFriendshipRecord(record: CloudFriendshipRecord): void {
+  const canonicalId = makeFriendshipPairId(record.fromUserId, record.toUserId);
   const map = loadSharedFriendships();
-  map[record.id] = record;
+  const prev = map[canonicalId];
+  const nextStatus =
+    prev?.status === 'accepted' && record.status === 'pending' ? 'accepted' : record.status;
+  map[canonicalId] = {
+    ...record,
+    id: canonicalId,
+    status: nextStatus
+  };
+  saveSharedFriendships(map);
+}
+
+const recentPairOverrides = new Map<string, { status: 'accepted' | 'removed'; ts: number }>();
+const RECENT_PAIR_OVERRIDE_TTL_MS = 30_000;
+
+function getRecentPairOverride(pairId: string): 'accepted' | 'removed' | null {
+  const entry = recentPairOverrides.get(pairId);
+  if (!entry) return null;
+  if (Date.now() - entry.ts > RECENT_PAIR_OVERRIDE_TTL_MS) {
+    recentPairOverrides.delete(pairId);
+    return null;
+  }
+  return entry.status;
+}
+
+export function markFriendshipAcceptedLocally(
+  currentUserId: string,
+  peerId: string,
+  peerProfile?: FriendProfile
+): void {
+  if (!currentUserId || !peerId) return;
+  if (peerProfile) {
+    saveSharedUser(peerProfile);
+    inMemoryDirectoryCache.set(peerProfile.id, peerProfile);
+  }
+  const canonicalId = makeFriendshipPairId(currentUserId, peerId);
+  recentPairOverrides.set(canonicalId, { status: 'accepted', ts: Date.now() });
+  const map = loadSharedFriendships();
+  const existing = map[canonicalId];
+  const now = Date.now();
+  map[canonicalId] = {
+    id: canonicalId,
+    fromUserId: existing?.fromUserId || peerId,
+    toUserId: existing?.toUserId || currentUserId,
+    participants: [currentUserId, peerId].sort(),
+    status: 'accepted',
+    ...(peerProfile ? { fromProfile: toCloudRecord(peerProfile) } : {}),
+    createdAt: existing?.createdAt || now,
+    updatedAt: now
+  };
   saveSharedFriendships(map);
 }
 
@@ -789,9 +838,42 @@ export async function resolveFriendshipsSnapshot(
   const localMap = loadSharedFriendships();
   const combined = new Map<string, CloudFriendshipRecord>();
 
-  for (const [k, v] of Object.entries(localMap)) {
-    if (v.participants.includes(currentUserId)) {
-      combined.set(k, v);
+  const upsertCombined = (rec: CloudFriendshipRecord) => {
+    const peerId = rec.fromUserId === currentUserId ? rec.toUserId : rec.fromUserId;
+    if (!peerId || peerId === currentUserId) return;
+    const canonicalId = makeFriendshipPairId(currentUserId, peerId);
+    const override = getRecentPairOverride(canonicalId);
+    if (override === 'removed') return;
+
+    let normalizedStatus = rec.status;
+    if (override === 'accepted' && normalizedStatus === 'pending') {
+      normalizedStatus = 'accepted';
+    }
+
+    const prev = combined.get(canonicalId);
+    if (prev) {
+      // Jangan pernah menurunkan status 'accepted' kembali ke 'pending' karena data cache/server yang tertinggal
+      if (prev.status === 'accepted' && normalizedStatus === 'pending') {
+        return;
+      }
+      if (prev.status === normalizedStatus && prev.updatedAt > (rec.updatedAt || 0)) {
+        return;
+      }
+    }
+
+    combined.set(canonicalId, {
+      ...rec,
+      id: canonicalId,
+      participants: [currentUserId, peerId].sort(),
+      status: normalizedStatus,
+      fromProfile: rec.fromProfile ?? prev?.fromProfile,
+      toProfile: rec.toProfile ?? prev?.toProfile
+    });
+  };
+
+  for (const v of Object.values(localMap)) {
+    if (v && Array.isArray(v.participants) && v.participants.includes(currentUserId)) {
+      upsertCombined(v);
     }
   }
 
@@ -817,14 +899,19 @@ export async function resolveFriendshipsSnapshot(
   if (fetchedCloud !== null) {
     effectiveCloud = fetchedCloud;
     cloudOk = true;
+  } else if (cloudRecords !== null) {
+    cloudOk = true;
   }
 
+  const cloudCanonicalMap = new Map<string, CloudFriendshipRecord>();
   if (effectiveCloud) {
     for (const r of effectiveCloud) {
-      combined.set(r.id, r);
-      localMap[r.id] = r;
+      const peerId = r.fromUserId === currentUserId ? r.toUserId : r.fromUserId;
+      if (!peerId) continue;
+      const canonicalId = makeFriendshipPairId(currentUserId, peerId);
+      cloudCanonicalMap.set(canonicalId, { ...r, id: canonicalId });
+      upsertCombined(r);
     }
-    saveSharedFriendships(localMap);
   }
 
   const profilesById = new Map<string, FriendProfile>();
@@ -848,6 +935,7 @@ export async function resolveFriendshipsSnapshot(
     }
   }
 
+  const backendAcceptedIds = new Set<string>();
   // Merge data dari backend / relay terlebih dahulu agar peer yang sudah ada tidak perlu lookup Firestore tambahan
   if (backendJson?.success && backendJson.data) {
     if (Array.isArray(backendJson.data.friends)) {
@@ -856,7 +944,8 @@ export async function resolveFriendshipsSnapshot(
         newlyFetchedUsers.push(p);
         profilesById.set(p.id, p);
         const pairId = makeFriendshipPairId(currentUserId, p.id);
-        combined.set(pairId, {
+        backendAcceptedIds.add(pairId);
+        upsertCombined({
           id: pairId,
           fromUserId: currentUserId,
           toUserId: p.id,
@@ -872,8 +961,9 @@ export async function resolveFriendshipsSnapshot(
         const p = mapServerFriend(item.user);
         newlyFetchedUsers.push(p);
         profilesById.set(p.id, p);
-        combined.set(item.pair_id, {
-          id: item.pair_id,
+        const pairId = makeFriendshipPairId(currentUserId, p.id);
+        upsertCombined({
+          id: pairId,
           fromUserId: p.id,
           toUserId: currentUserId,
           participants: [currentUserId, p.id].sort(),
@@ -888,8 +978,9 @@ export async function resolveFriendshipsSnapshot(
         const p = mapServerFriend(item.user);
         newlyFetchedUsers.push(p);
         profilesById.set(p.id, p);
-        combined.set(item.pair_id, {
-          id: item.pair_id,
+        const pairId = makeFriendshipPairId(currentUserId, p.id);
+        upsertCombined({
+          id: pairId,
           fromUserId: currentUserId,
           toUserId: p.id,
           participants: [currentUserId, p.id].sort(),
@@ -900,6 +991,31 @@ export async function resolveFriendshipsSnapshot(
       }
     }
   }
+
+  // Jika Cloud Firestore sinkron dan menghapus pertemanan secara nyata (mis. teman menghapus pertemanan),
+  // bersihkan dari combined hanya bila bukan baru di-accept < 30 detik dan tidak ada di backend.
+  if (isFirebaseAuth && cloudOk && effectiveCloud !== null) {
+    const now = Date.now();
+    for (const [cid, rec] of Array.from(combined.entries())) {
+      if (cloudCanonicalMap.has(cid)) continue;
+      if (backendAcceptedIds.has(cid)) continue;
+      if (getRecentPairOverride(cid) === 'accepted') continue;
+      if (now - (rec.updatedAt || rec.createdAt || 0) < RECENT_PAIR_OVERRIDE_TTL_MS) continue;
+      combined.delete(cid);
+    }
+  }
+
+  // Sinkronkan localMap hanya dengan record canonical terbaru agar tidak memicu glitch bolak-balik
+  const nextLocalMap: Record<string, CloudFriendshipRecord> = {};
+  for (const [k, v] of Object.entries(localMap)) {
+    if (v && Array.isArray(v.participants) && !v.participants.includes(currentUserId)) {
+      nextLocalMap[k] = v;
+    }
+  }
+  for (const [cid, rec] of combined.entries()) {
+    nextLocalMap[cid] = rec;
+  }
+  saveSharedFriendships(nextLocalMap);
 
   // Hanya fetch Cloud profil untuk peerId yang belum punya profil sama sekali
   const missingPeerIds = Array.from(
@@ -1072,19 +1188,32 @@ export async function respondRealFriendRequest(
   isFirebaseAuth: boolean
 ): Promise<void> {
   const localMap = loadSharedFriendships();
+  const altKey = pairId.includes('__')
+    ? pairId.replace('__', '::')
+    : pairId.includes('::')
+      ? pairId.replace('::', '__')
+      : '';
+  const canonicalId = pairId.includes('::') ? pairId.replace('::', '__') : pairId;
+
   if (action === 'accept') {
-    if (localMap[pairId]) {
-      localMap[pairId] = { ...localMap[pairId], status: 'accepted', updatedAt: Date.now() };
+    recentPairOverrides.set(canonicalId, { status: 'accepted', ts: Date.now() });
+    const existing = localMap[canonicalId] ?? (altKey ? localMap[altKey] : undefined);
+    if (existing) {
+      localMap[canonicalId] = { ...existing, id: canonicalId, status: 'accepted', updatedAt: Date.now() };
+      if (altKey && altKey !== canonicalId) delete localMap[altKey];
       saveSharedFriendships(localMap);
     }
   } else {
+    recentPairOverrides.set(canonicalId, { status: 'removed', ts: Date.now() });
     delete localMap[pairId];
+    delete localMap[canonicalId];
+    if (altKey) delete localMap[altKey];
     saveSharedFriendships(localMap);
   }
-  broadcastFriendsEvent('friends_update', { pairId, action });
+  broadcastFriendsEvent('friends_update', { pairId: canonicalId, action });
 
   const cloudPromise = isFirebaseAuth
-    ? withTimeout(respondCloudFriendRequest(pairId, action), 1500, false)
+    ? withTimeout(respondCloudFriendRequest(canonicalId, action), 1500, false)
     : Promise.resolve(false);
 
   const backendPromise = fetchWithTimeout(
@@ -1092,7 +1221,7 @@ export async function respondRealFriendRequest(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user_id: currentUserId, pair_id: pairId, action })
+      body: JSON.stringify({ user_id: currentUserId, pair_id: canonicalId, action })
     },
     1500
   ).catch(() => null);

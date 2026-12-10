@@ -75,9 +75,11 @@ type HeartbeatRequest struct {
 }
 
 type AddFriendRequest struct {
-	UserID         string `json:"user_id"`
-	TargetUserID   string `json:"target_user_id,omitempty"`
-	FriendUsername string `json:"friend_username,omitempty"`
+	UserID         string         `json:"user_id"`
+	TargetUserID   string         `json:"target_user_id,omitempty"`
+	FriendUsername string         `json:"friend_username,omitempty"`
+	FromProfile    *FriendProfile `json:"from_profile,omitempty"`
+	TargetProfile  *FriendProfile `json:"target_profile,omitempty"`
 }
 
 type RespondFriendRequest struct {
@@ -134,6 +136,22 @@ func conversationKey(a, b string) string {
 		return a + "::" + b
 	}
 	return b + "::" + a
+}
+
+func resolvePairParticipants(pairID string) (string, string, bool) {
+	if strings.Contains(pairID, "__") {
+		parts := strings.SplitN(pairID, "__", 2)
+		if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+			return parts[0], parts[1], true
+		}
+	}
+	if strings.Contains(pairID, "::") {
+		parts := strings.SplitN(pairID, "::", 2)
+		if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+			return parts[0], parts[1], true
+		}
+	}
+	return "", "", false
 }
 
 func computeLiveStatus(p FriendProfile, nowMs int64) FriendProfile {
@@ -507,6 +525,13 @@ func handleFriendsAdd(w http.ResponseWriter, r *http.Request) {
 	friendsStore.Lock()
 	defer friendsStore.Unlock()
 
+	if req.FromProfile != nil && strings.TrimSpace(req.FromProfile.ID) != "" {
+		friendsStore.directory[req.FromProfile.ID] = *req.FromProfile
+	}
+	if req.TargetProfile != nil && strings.TrimSpace(req.TargetProfile.ID) != "" {
+		friendsStore.directory[req.TargetProfile.ID] = *req.TargetProfile
+	}
+
 	var matched *FriendProfile
 	if targetID != "" {
 		if p, ok := friendsStore.directory[targetID]; ok && p.ID != userID {
@@ -596,8 +621,38 @@ func handleFriendsRespond(w http.ResponseWriter, r *http.Request) {
 	friendsStore.Lock()
 	defer friendsStore.Unlock()
 
-	rec, ok := friendsStore.friendships[pairID]
+	resolvedKey := pairID
+	rec, ok := friendsStore.friendships[resolvedKey]
+	if !ok {
+		if a, b, parsed := resolvePairParticipants(pairID); parsed {
+			altKey := conversationKey(a, b)
+			if altRec, altOk := friendsStore.friendships[altKey]; altOk {
+				resolvedKey = altKey
+				rec = altRec
+				ok = true
+			} else if action == "accept" && (a == userID || b == userID) {
+				otherID := a
+				if a == userID {
+					otherID = b
+				}
+				rec = FriendshipRecord{
+					ID:         altKey,
+					FromUserID: otherID,
+					ToUserID:   userID,
+					Status:     "pending",
+					CreatedAt:  time.Now().UnixMilli(),
+					UpdatedAt:  time.Now().UnixMilli(),
+				}
+				resolvedKey = altKey
+				ok = true
+			}
+		}
+	}
 	if !ok || (rec.FromUserID != userID && rec.ToUserID != userID) {
+		if action == "reject" || action == "remove" {
+			sendJSON(w, http.StatusOK, Response{Success: true, Message: "Pertemanan dihapus"})
+			return
+		}
 		sendJSON(w, http.StatusNotFound, Response{Success: false, Message: "Permintaan pertemanan tidak ditemukan"})
 		return
 	}
@@ -610,14 +665,14 @@ func handleFriendsRespond(w http.ResponseWriter, r *http.Request) {
 		}
 		rec.Status = "accepted"
 		rec.UpdatedAt = time.Now().UnixMilli()
-		friendsStore.friendships[pairID] = rec
-		go pushFriendsSSE(rec.FromUserID, map[string]any{"type": "friends_update", "pair_id": pairID})
-		go pushFriendsSSE(rec.ToUserID, map[string]any{"type": "friends_update", "pair_id": pairID})
+		friendsStore.friendships[resolvedKey] = rec
+		go pushFriendsSSE(rec.FromUserID, map[string]any{"type": "friends_update", "action": "accept", "pair_id": resolvedKey})
+		go pushFriendsSSE(rec.ToUserID, map[string]any{"type": "friends_update", "action": "accept", "pair_id": resolvedKey})
 		sendJSON(w, http.StatusOK, Response{Success: true, Message: "Permintaan pertemanan diterima", Data: map[string]any{"friendship": rec}})
 	case "reject", "remove":
-		delete(friendsStore.friendships, pairID)
-		go pushFriendsSSE(rec.FromUserID, map[string]any{"type": "friends_update", "pair_id": pairID})
-		go pushFriendsSSE(rec.ToUserID, map[string]any{"type": "friends_update", "pair_id": pairID})
+		delete(friendsStore.friendships, resolvedKey)
+		go pushFriendsSSE(rec.FromUserID, map[string]any{"type": "friends_update", "action": action, "pair_id": resolvedKey})
+		go pushFriendsSSE(rec.ToUserID, map[string]any{"type": "friends_update", "action": action, "pair_id": resolvedKey})
 		sendJSON(w, http.StatusOK, Response{Success: true, Message: "Pertemanan dihapus"})
 	default:
 		sendJSON(w, http.StatusBadRequest, Response{Success: false, Message: "Aksi tidak valid"})

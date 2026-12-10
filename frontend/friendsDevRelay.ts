@@ -358,11 +358,39 @@ export function friendsDevRelayPlugin(): Plugin {
         if (pathname === '/api/friends/respond' && req.method === 'POST') {
           const body = await readJsonBody(req);
           const userId = String(body?.user_id || '').trim();
-          const pid = String(body?.pair_id || '').trim();
+          const rawPid = String(body?.pair_id || '').trim();
           const action = String(body?.action || '').trim().toLowerCase();
-          const rec = friendships.get(pid);
+          let pid = rawPid;
+          let rec = friendships.get(pid);
+
+          if (!rec && rawPid.includes('__')) {
+            const [a, b] = rawPid.split('__', 2);
+            if (a && b) {
+              const altPid = pairKey(a, b);
+              const altRec = friendships.get(altPid);
+              if (altRec) {
+                pid = altPid;
+                rec = altRec;
+              } else if (action === 'accept' && (a === userId || b === userId)) {
+                const otherId = a === userId ? b : a;
+                const now = Date.now();
+                pid = altPid;
+                rec = {
+                  id: altPid,
+                  from_user_id: otherId,
+                  to_user_id: userId,
+                  status: 'pending',
+                  created_at: now,
+                  updated_at: now
+                };
+              }
+            }
+          }
 
           if (!rec || (rec.from_user_id !== userId && rec.to_user_id !== userId)) {
+            if (action === 'reject' || action === 'remove') {
+              return sendJSON(res, 200, { success: true, message: 'Dihapus' });
+            }
             return sendJSON(res, 404, { success: false, message: 'Permintaan tidak ditemukan' });
           }
 

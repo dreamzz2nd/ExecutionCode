@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import momoImg from '../../assets/momo.png';
   import iconBook from '../../assets/icons/icon-1-book.png';
   import iconMedal from '../../assets/icons/icon-2-medal.png';
@@ -39,6 +39,7 @@
     fetchRealLeaderboardUsers,
     loadUserProfileMeta,
     mapServerFriend,
+    markFriendshipAcceptedLocally,
     purgeLegacyDummyFriends,
     registerAndHeartbeatUser,
     resolveFriendshipsSnapshot,
@@ -218,6 +219,7 @@
   let leaderboardLoading = $state(false);
   let leaderboardCloudAvailable = $state<boolean | null>(null);
   const seenPopupPairIds = new Set<string>();
+  let friendshipResolveSeq = 0;
 
   function triggerDebugNextDay() {
     if (!onDebugAdvanceDay) return;
@@ -301,7 +303,9 @@
   }
 
   async function refreshFriendshipsOnly(forceCloud = false) {
-    if (!isLoggedIn || accountScope === 'guest') {
+    const scope = accountScope;
+    if (!isLoggedIn || scope === 'guest') {
+      friendshipResolveSeq += 1;
       friendsList = [];
       incomingFriendRequests = [];
       outgoingFriendRequests = [];
@@ -310,23 +314,31 @@
       return;
     }
 
+    const reqSeq = ++friendshipResolveSeq;
     const isFb = Boolean(appUser?.uid);
+    const snapshotRecords = forceCloud ? null : untrack(() => cloudFriendshipRecords);
     const snap = await resolveFriendshipsSnapshot(
-      accountScope,
-      forceCloud ? null : cloudFriendshipRecords,
+      scope,
+      snapshotRecords,
       isFb,
       forceCloud
     );
 
+    if (reqSeq !== friendshipResolveSeq || scope !== accountScope || !isLoggedIn) {
+      return snap;
+    }
+
     friendsList = snap.friends;
     incomingFriendRequests = snap.incomingRequests;
     outgoingFriendRequests = snap.outgoingRequests;
-    updateIncomingPopupAndBadge(snap.friends, snap.incomingRequests, accountScope);
+    updateIncomingPopupAndBadge(snap.friends, snap.incomingRequests, scope);
     return snap;
   }
 
   async function refreshFriendshipsAndPresence(forceCloud = false) {
-    if (!isLoggedIn || accountScope === 'guest') {
+    const scope = accountScope;
+    if (!isLoggedIn || scope === 'guest') {
+      friendshipResolveSeq += 1;
       friendsList = [];
       incomingFriendRequests = [];
       outgoingFriendRequests = [];
@@ -335,17 +347,23 @@
       return;
     }
 
+    const reqSeq = ++friendshipResolveSeq;
     const isFb = Boolean(appUser?.uid);
+    const snapshotRecords = forceCloud ? null : untrack(() => cloudFriendshipRecords);
     // Jalankan heartbeat & pengambilan daftar teman secara PARALEL (tidak saling memblokir)
     const [regRes, snap] = await Promise.all([
       syncPresenceHeartbeat(),
       resolveFriendshipsSnapshot(
-        accountScope,
-        forceCloud ? null : cloudFriendshipRecords,
+        scope,
+        snapshotRecords,
         isFb,
         forceCloud
       )
     ]);
+
+    if (reqSeq !== friendshipResolveSeq || scope !== accountScope || !isLoggedIn) {
+      return;
+    }
 
     if (isFb && (!regRes.cloudOk || !snap.cloudOk) && !regRes.backendOk) {
       cloudRuleWarning = true;
@@ -356,7 +374,7 @@
     friendsList = snap.friends;
     incomingFriendRequests = snap.incomingRequests;
     outgoingFriendRequests = snap.outgoingRequests;
-    updateIncomingPopupAndBadge(snap.friends, snap.incomingRequests, accountScope);
+    updateIncomingPopupAndBadge(snap.friends, snap.incomingRequests, scope);
   }
 
   async function handleRespondFriendRequest(pairId: string, action: 'accept' | 'reject' | 'remove') {
@@ -433,12 +451,15 @@
       accountScope,
       isFb,
       (records) => {
+        const scope = accountScope;
         cloudFriendshipRecords = records;
-        void resolveFriendshipsSnapshot(accountScope, records, isFb, false).then((snap) => {
+        const reqSeq = ++friendshipResolveSeq;
+        void resolveFriendshipsSnapshot(scope, records, isFb, false).then((snap) => {
+          if (reqSeq !== friendshipResolveSeq || scope !== accountScope || !isLoggedIn) return;
           friendsList = snap.friends;
           incomingFriendRequests = snap.incomingRequests;
           outgoingFriendRequests = snap.outgoingRequests;
-          updateIncomingPopupAndBadge(snap.friends, snap.incomingRequests, accountScope);
+          updateIncomingPopupAndBadge(snap.friends, snap.incomingRequests, scope);
         });
       },
       () => {
@@ -473,7 +494,7 @@
       } else if (ev.type === 'friends_update') {
         if (ev.action === 'accept' && ev.peer_profile) {
           const peer = mapServerFriend(ev.peer_profile);
-          saveSharedUser(peer);
+          markFriendshipAcceptedLocally(accountScope, peer.id, peer);
           incomingFriendRequests = incomingFriendRequests.filter((r) => r.pairId !== ev.pair_id);
           outgoingFriendRequests = outgoingFriendRequests.filter((r) => r.pairId !== ev.pair_id);
           if (!friendsList.some((f) => f.id === peer.id)) {

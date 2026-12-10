@@ -5,6 +5,12 @@
   import { getLanguageById, type LanguageId } from '../languages';
   import { sound } from '../audio';
   import {
+    buildDiscordThemeStyles,
+    DEFAULT_PROFILE_THEME,
+    getThemePresetName,
+    type ProfileThemeConfig
+  } from '../profileThemes';
+  import {
     addFriendRemote,
     buildSeedReply,
     fetchFriendsFromBackend,
@@ -13,6 +19,7 @@
     formatMessageTime,
     loadStoredFriends,
     loadStoredMessages,
+    pickThemeForSeedOrUsername,
     saveStoredFriends,
     saveStoredMessages,
     sendFriendsHeartbeat,
@@ -25,6 +32,7 @@
     accountScope: string;
     currentUserName: string;
     currentUserAvatar?: string;
+    myProfileTheme?: ProfileThemeConfig;
     myXp: number;
     myStreak: number;
     myEnergy: number;
@@ -39,6 +47,7 @@
     accountScope,
     currentUserName,
     currentUserAvatar = '',
+    myProfileTheme = DEFAULT_PROFILE_THEME,
     myXp,
     myStreak,
     myEnergy,
@@ -168,6 +177,7 @@
       username: cleanUsername,
       displayName: cleanName,
       avatarUrl: currentUserAvatar,
+      profileTheme: myProfileTheme,
       stats: {
         xp: myXp,
         streak: myStreak,
@@ -278,6 +288,7 @@
       lastActiveAt: Date.now() - 12 * 60_000,
       bio: 'Teman belajar baru di ExCode.',
       badges: ['Teman Baru'],
+      profileTheme: pickThemeForSeedOrUsername(raw.toLowerCase()),
       stats: {
         xp: 140,
         streak: 2,
@@ -476,6 +487,7 @@
             {@const isSelected = selectedFriend?.id === friend.id}
             {@const unread = unreadByPeer[friend.id] ?? 0}
             {@const langInfo = getLanguageById(friend.stats.favoriteLanguage)}
+            {@const fTheme = buildDiscordThemeStyles(friend.profileTheme)}
             <div
               role="button"
               tabindex="0"
@@ -486,11 +498,12 @@
                   openMiniProfile(friend);
                 }
               }}
-              class="w-full text-left p-3 rounded-2xl border-2 transition-all cursor-pointer {isSelected
-                ? 'bg-[#ddf4ff] border-[#84d8ff]'
-                : 'bg-white border-gray-200 hover:bg-gray-50'}"
+              style="background: {isSelected ? fTheme.selectedCardBg : fTheme.softListBg}; border-color: {isSelected ? fTheme.theme.primaryColor : fTheme.cardBorderColor};"
+              class="w-full text-left p-3 rounded-2xl border-2 transition-all cursor-pointer overflow-hidden relative shadow-2xs hover:shadow-xs"
             >
-              <div class="flex items-center justify-between gap-2.5">
+              <!-- Garis Tema Profil Atas ala Discord -->
+              <div class="absolute inset-x-0 top-0 h-1.5" style="background: {fTheme.bannerGradient};"></div>
+              <div class="flex items-center justify-between gap-2.5 pt-1">
                 <div class="flex items-center gap-3 min-w-0">
                   <div class="relative shrink-0">
                     <UserAvatar
@@ -568,8 +581,14 @@
     <div bind:this={detailPaneEl} class="lg:col-span-7 duo-card bg-white overflow-hidden flex flex-col min-h-[540px]">
       {#if selectedFriend}
         {@const langInfo = getLanguageById(selectedFriend.stats.favoriteLanguage)}
+        {@const selTheme = buildDiscordThemeStyles(selectedFriend.profileTheme)}
+        <!-- Strip Tema Profil Teman -->
+        <div class="h-2 w-full shrink-0" style="background: {selTheme.bannerGradient};"></div>
         <!-- Header Teman Terpilih (Klik untuk buka Profil Singkat) -->
-        <div class="p-4 border-b-2 border-gray-100 flex flex-wrap items-center justify-between gap-3 bg-gray-50/60">
+        <div
+          class="p-4 border-b-2 border-gray-100 flex flex-wrap items-center justify-between gap-3"
+          style="background: {selTheme.softListBg};"
+        >
           <button
             type="button"
             onclick={() => openMiniProfile(selectedFriend)}
@@ -775,10 +794,11 @@
   </div>
 </div>
 
-<!-- ================= MODAL PROFIL SINGKAT ALA MOBILE LEGENDS ================= -->
+<!-- ================= MODAL PROFIL SINGKAT ALA MOBILE LEGENDS + DISCORD PROFILE THEME ================= -->
 {#if miniProfileFriend}
   {@const mp = miniProfileFriend}
   {@const mpLang = getLanguageById(mp.stats.favoriteLanguage)}
+  {@const mpTheme = buildDiscordThemeStyles(mp.profileTheme)}
   <div
     role="dialog"
     aria-modal="true"
@@ -796,17 +816,21 @@
       class="fixed inset-0 bg-black/50 backdrop-blur-[1px] border-0 cursor-default"
     ></button>
     <div
-      class="relative z-10 w-full max-w-sm rounded-3xl overflow-hidden bg-white border-2 border-gray-200 border-b-4 shadow-xl animate-pop"
+      style="background: {mpTheme.cardSurfaceBg}; border-color: {mpTheme.cardBorderColor};"
+      class="relative z-10 w-full max-w-sm rounded-3xl overflow-hidden border-2 border-b-4 shadow-xl animate-pop"
     >
-      <!-- Banner Atas Profil -->
-      <div class="relative px-5 pt-5 pb-10 {mp.status === 'online' ? 'bg-linear-to-r from-[#58cc02] to-[#1cb0f6]' : 'bg-linear-to-r from-gray-400 to-gray-500'} text-white">
+      <!-- Banner Atas Profil (Tema Profil Teman) -->
+      <div
+        class="relative px-5 pt-5 pb-10 text-white"
+        style="background: {mpTheme.bannerGradient};"
+      >
         <div class="flex items-center justify-between">
           <span
             class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase {mp.status === 'online'
               ? 'bg-white text-[#58a700]'
-              : 'bg-white/25 text-white'}"
+              : 'bg-black/30 text-white'}"
           >
-            <span class="w-1.5 h-1.5 rounded-full {mp.status === 'online' ? 'bg-[#58cc02] animate-pulse' : 'bg-gray-200'}"></span>
+            <span class="w-1.5 h-1.5 rounded-full {mp.status === 'online' ? 'bg-[#58cc02] animate-pulse' : 'bg-gray-300'}"></span>
             {mp.status === 'online' ? 'Online' : 'Offline'}
           </span>
 
@@ -814,15 +838,20 @@
             type="button"
             onclick={() => (miniProfileFriend = null)}
             aria-label="Tutup profil singkat"
-            class="w-7 h-7 rounded-full bg-white/20 hover:bg-white/30 text-white font-black text-sm flex items-center justify-center cursor-pointer"
+            class="w-7 h-7 rounded-full bg-black/20 hover:bg-black/30 text-white font-black text-sm flex items-center justify-center cursor-pointer"
           >
             ✕
           </button>
         </div>
 
-        <p class="mt-2 text-[11px] font-black uppercase tracking-wider text-white/90">
-          {mp.stats.rankTitle}
-        </p>
+        <div class="mt-2 flex items-center justify-between gap-2">
+          <p class="text-[11px] font-black uppercase tracking-wider text-white/95 drop-shadow-2xs">
+            {mp.stats.rankTitle}
+          </p>
+          <span class="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-black text-white">
+            🎨 {getThemePresetName(mpTheme.theme)}
+          </span>
+        </div>
       </div>
 
       <!-- Avatar & Identitas Singkat -->

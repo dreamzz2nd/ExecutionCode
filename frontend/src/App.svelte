@@ -55,6 +55,12 @@
     type DailyActivityStats,
     type DailyQuestReward
   } from './lib/quests';
+  import {
+    loadStoredProfileTheme,
+    normalizeProfileTheme,
+    saveStoredProfileTheme,
+    type ProfileThemeConfig
+  } from './lib/profileThemes';
   import type { ExCodeProject, ExecutionStep, WorkspaceNode } from './lib/types';
 
   const NAV_STORAGE_KEY = 'excode_nav_state_v1';
@@ -252,6 +258,7 @@
   const initialProgress = loadStoredProgressForScope(initialScope);
   const initialStats = loadStoredStatsForScope(initialScope);
   const initialDailyStats = loadStoredDailyStatsForScope(initialScope);
+  const initialProfileTheme = loadStoredProfileTheme(initialScope);
   const initialProjects = loadStoredProjectsForScope(initialScope);
   const initialActiveProjectId =
     initialNav.activeProjectId && initialProjects.some((p) => p.id === initialNav.activeProjectId && !p.trashed)
@@ -343,6 +350,7 @@
   let streak = $state(initialStats.streak);
   let energy = $state(initialStats.energy);
   let dailyStats = $state<DailyActivityStats>(initialDailyStats);
+  let profileTheme = $state<ProfileThemeConfig>(initialProfileTheme);
   let isFinished = $state(false);
   let completedLessons = $state(initialStats.completedLessons);
   let correctQuizzes = $state(initialStats.correctQuizzes);
@@ -1427,6 +1435,7 @@
     const nextProgress = loadStoredProgressForScope(nextScope);
     const nextStats = loadStoredStatsForScope(nextScope);
     const nextDaily = loadStoredDailyStatsForScope(nextScope);
+    const nextTheme = loadStoredProfileTheme(nextScope);
     projects = nextProjects;
     aiAnalysisByProject = nextAi;
     onboardingProfile = nextOnboarding;
@@ -1438,6 +1447,7 @@
     completedLessons = nextStats.completedLessons;
     correctQuizzes = nextStats.correctQuizzes;
     dailyStats = nextDaily;
+    profileTheme = nextTheme;
     if (nextOnboarding) {
       selectedLanguageId = resolvePreferredLanguageId(nextOnboarding);
       activeTrackLang = nextOnboarding.favoriteLanguage;
@@ -1495,6 +1505,9 @@
         if (typeof g.energy === 'number') energy = g.energy;
         if (typeof g.completedLessons === 'number') completedLessons = Math.max(completedLessons, g.completedLessons);
         if (typeof g.correctQuizzes === 'number') correctQuizzes = Math.max(correctQuizzes, g.correctQuizzes);
+        if (g.profileTheme && typeof g.profileTheme === 'object') {
+          profileTheme = normalizeProfileTheme(g.profileTheme as Partial<ProfileThemeConfig>);
+        }
         if (g.dailyStats && typeof g.dailyStats === 'object') {
           const cloudDaily = normalizeDailyActivityStats(g.dailyStats as Partial<DailyActivityStats>);
           const localDaily = normalizeDailyActivityStats(dailyStats);
@@ -1596,7 +1609,8 @@
         energy,
         completedLessons,
         correctQuizzes,
-        dailyStats
+        dailyStats,
+        profileTheme
       };
       cloudSyncTimer = setTimeout(() => {
         void saveAccountWorkspaceToCloud(
@@ -1635,6 +1649,10 @@
     } catch {
       // Abaikan jika melebihi kuota localStorage
     }
+  });
+
+  $effect(() => {
+    saveStoredProfileTheme(currentAccountScope, profileTheme);
   });
 
   $effect(() => {
@@ -1739,11 +1757,13 @@
     {streak}
     {energy}
     {dailyStats}
+    {profileTheme}
     {completedLessons}
     {correctQuizzes}
     {projects}
     {activeProjectId}
     onChangeTrackLang={(langId) => (activeTrackLang = langId)}
+    onChangeProfileTheme={(nextTheme) => (profileTheme = normalizeProfileTheme(nextTheme))}
     onAnswerOutcome={handlePathAnswerOutcome}
     onRestoreHearts={() => (hearts = 5)}
     onRestoreEnergy={() => (energy = 5)}

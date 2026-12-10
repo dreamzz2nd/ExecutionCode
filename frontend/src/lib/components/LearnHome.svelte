@@ -33,6 +33,13 @@
   } from '../quests';
   import { loadStoredMessages } from '../friends';
   import {
+    buildDiscordThemeStyles,
+    DEFAULT_PROFILE_THEME,
+    getThemePresetName,
+    PROFILE_THEME_PRESETS,
+    type ProfileThemeConfig
+  } from '../profileThemes';
+  import {
     getCurriculumForLanguage,
     isNodeCompleted,
     isUnit2Unlocked,
@@ -69,11 +76,13 @@
     streak: number;
     energy: number;
     dailyStats: DailyActivityStats;
+    profileTheme?: ProfileThemeConfig;
     completedLessons: number;
     correctQuizzes: number;
     projects: ExCodeProject[];
     activeProjectId: string | null;
     onChangeTrackLang: (langId: LanguageId) => void;
+    onChangeProfileTheme?: (theme: ProfileThemeConfig) => void;
     onAnswerOutcome: (correct: boolean, isWarmupUnit1: boolean) => void;
     onRestoreHearts: () => void;
     onRestoreEnergy?: () => void;
@@ -123,11 +132,13 @@
     streak,
     energy,
     dailyStats,
+    profileTheme = DEFAULT_PROFILE_THEME,
     completedLessons,
     correctQuizzes,
     projects,
     activeProjectId,
     onChangeTrackLang,
+    onChangeProfileTheme,
     onAnswerOutcome,
     onRestoreHearts,
     onRestoreEnergy,
@@ -1004,6 +1015,7 @@
           {accountScope}
           currentUserName={primaryAccount ? primaryAccount.name : 'Pembelajar ExCode'}
           currentUserAvatar={primaryAccount?.avatar || ''}
+          myProfileTheme={profileTheme}
           myXp={xp}
           myStreak={streak}
           myEnergy={energy}
@@ -1014,16 +1026,35 @@
           onUnreadCountChange={(count) => (unreadFriendMessages = count)}
         />
       {:else if activeTab === 'profile'}
-        <div class="duo-card p-6 space-y-5">
-          <div class="flex flex-wrap items-center justify-between gap-4">
-            <div class="flex items-center gap-4">
-              <UserAvatar
-                src={primaryAccount?.avatar}
-                alt={primaryAccount ? primaryAccount.name : 'Momo'}
-                sizeClass="w-16 h-16"
-                borderClass="border-2 {appUser?.provider === 'google' ? 'border-[#1cb0f6]' : githubUser ? 'border-[#58cc02]' : 'border-amber-200'}"
-              />
-              <div>
+        {@const myTheme = buildDiscordThemeStyles(profileTheme)}
+        <div
+          class="duo-card overflow-hidden space-y-0"
+          style="background: {myTheme.cardSurfaceBg}; border-color: {myTheme.cardBorderColor};"
+        >
+          <!-- Banner Tema Profil (ala Discord) -->
+          <div class="h-24 sm:h-28 px-6 pt-4 flex items-start justify-between relative" style="background: {myTheme.bannerGradient};">
+            <span class="px-2.5 py-1 rounded-full bg-black/20 text-white text-[10px] font-black uppercase tracking-wider">
+              🎨 {getThemePresetName(myTheme.theme)}
+            </span>
+            {#if isLoggedIn}
+              <span class="px-2.5 py-1 rounded-full bg-white/90 text-[#58a700] text-[10px] font-black uppercase">
+                ● Online
+              </span>
+            {/if}
+          </div>
+
+          <div class="px-6 pb-6 space-y-5">
+          <div class="flex flex-wrap items-end justify-between gap-4">
+            <div class="flex flex-wrap items-end gap-4">
+              <div class="-mt-10 relative z-10 shrink-0">
+                <UserAvatar
+                  src={primaryAccount?.avatar}
+                  alt={primaryAccount ? primaryAccount.name : 'Momo'}
+                  sizeClass="w-20 h-20"
+                  borderClass="border-4 border-white shadow-sm"
+                />
+              </div>
+              <div class="pt-2">
                 <div class="flex items-center gap-2">
                   <h2 class="text-xl font-black text-gray-800">
                     {primaryAccount ? primaryAccount.name : 'Pembelajar ExCode'}
@@ -1034,7 +1065,7 @@
                     </span>
                   {/if}
                 </div>
-                <p class="text-xs font-bold text-gray-400">
+                <p class="text-xs font-bold text-gray-500">
                   {primaryAccount ? `${primaryAccount.subLabel} • ` : ''}File aktif: {fileName} ({fileBadge})
                 </p>
               </div>
@@ -1194,7 +1225,95 @@
               </p>
             {/if}
           </div>
+
+          <!-- Kostumisasi Tema Profil (ala Discord, khusus saat sudah login) -->
+          <div class="p-4 rounded-2xl border-2 border-gray-200 bg-white space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-black text-gray-800">Tema Profil (ala Discord)</h3>
+                <p class="text-[11px] font-bold text-gray-400">
+                  Pasang warna tema profilmu agar tampil unik di Profil & Daftar Teman!
+                </p>
+              </div>
+              <button
+                type="button"
+                onclick={() => onChangeProfileTheme?.(DEFAULT_PROFILE_THEME)}
+                class="duo-btn duo-outline px-3 py-1.5 text-[11px] bg-white!"
+              >
+                Reset Default
+              </button>
+            </div>
+
+            <!-- Pilihan Preset Tema -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {#each PROFILE_THEME_PRESETS as preset}
+                {@const isActivePreset =
+                  profileTheme.presetId === preset.id &&
+                  profileTheme.primaryColor.toLowerCase() === preset.primaryColor.toLowerCase() &&
+                  profileTheme.accentColor.toLowerCase() === preset.accentColor.toLowerCase()}
+                <button
+                  type="button"
+                  onclick={() =>
+                    onChangeProfileTheme?.({
+                      presetId: preset.id,
+                      primaryColor: preset.primaryColor,
+                      accentColor: preset.accentColor
+                    })}
+                  class="p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer {isActivePreset
+                    ? 'border-[#1cb0f6] bg-[#f0faff]'
+                    : 'border-gray-200 bg-white hover:bg-gray-50'}"
+                >
+                  <div
+                    class="h-6 w-full rounded-lg mb-1.5 border border-black/10"
+                    style="background: linear-gradient(135deg, {preset.primaryColor}, {preset.accentColor});"
+                  ></div>
+                  <p class="text-[11px] font-black text-gray-800 truncate">{preset.name}</p>
+                </button>
+              {/each}
+            </div>
+
+            <!-- Pemilih Warna Kustom 2 Warna (Primary & Accent ala Discord) -->
+            <div class="flex flex-wrap items-center gap-4 pt-2 border-t border-gray-100">
+              <label class="flex items-center gap-2 text-xs font-black text-gray-700 cursor-pointer">
+                <span>Warna Utama</span>
+                <input
+                  type="color"
+                  value={profileTheme.primaryColor}
+                  oninput={(e) =>
+                    onChangeProfileTheme?.({
+                      presetId: 'custom',
+                      primaryColor: (e.currentTarget as HTMLInputElement).value,
+                      accentColor: profileTheme.accentColor
+                    })}
+                  class="w-9 h-8 rounded-lg border-2 border-gray-200 cursor-pointer bg-white p-0.5"
+                />
+              </label>
+
+              <label class="flex items-center gap-2 text-xs font-black text-gray-700 cursor-pointer">
+                <span>Warna Aksen</span>
+                <input
+                  type="color"
+                  value={profileTheme.accentColor}
+                  oninput={(e) =>
+                    onChangeProfileTheme?.({
+                      presetId: 'custom',
+                      primaryColor: profileTheme.primaryColor,
+                      accentColor: (e.currentTarget as HTMLInputElement).value
+                    })}
+                  class="w-9 h-8 rounded-lg border-2 border-gray-200 cursor-pointer bg-white p-0.5"
+                />
+              </label>
+            </div>
+          </div>
+          {:else}
+          <div class="p-4 rounded-2xl border-2 border-dashed border-gray-300 bg-white/80 text-center space-y-1.5">
+            <p class="text-xs font-black text-gray-700">Tema Profil Khusus Pengguna Login</p>
+            <p class="text-[11px] font-bold text-gray-400">
+              Login dengan Google atau GitHub di atas untuk memasang dan menyimpan tema profil ala Discord milikmu!
+            </p>
+          </div>
           {/if}
+          </div>
         </div>
       {:else if activeTab === 'admin'}
         {#if userRole === 'admin'}

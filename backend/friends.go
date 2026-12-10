@@ -22,16 +22,23 @@ type FriendStats struct {
 	RankTitle        string `json:"rank_title"`
 }
 
+type ProfileTheme struct {
+	PresetID     string `json:"preset_id"`
+	PrimaryColor string `json:"primary_color"`
+	AccentColor  string `json:"accent_color"`
+}
+
 type FriendProfile struct {
-	ID           string      `json:"id"`
-	Username     string      `json:"username"`
-	DisplayName  string      `json:"display_name"`
-	AvatarURL    string      `json:"avatar_url,omitempty"`
-	Status       string      `json:"status"`
-	LastActiveAt int64       `json:"last_active_at"`
-	Bio          string      `json:"bio"`
-	Badges       []string    `json:"badges"`
-	Stats        FriendStats `json:"stats"`
+	ID           string        `json:"id"`
+	Username     string        `json:"username"`
+	DisplayName  string        `json:"display_name"`
+	AvatarURL    string        `json:"avatar_url,omitempty"`
+	Status       string        `json:"status"`
+	LastActiveAt int64         `json:"last_active_at"`
+	Bio          string        `json:"bio"`
+	Badges       []string      `json:"badges"`
+	ProfileTheme *ProfileTheme `json:"profile_theme,omitempty"`
+	Stats        FriendStats   `json:"stats"`
 }
 
 type PrivateMessage struct {
@@ -44,11 +51,12 @@ type PrivateMessage struct {
 }
 
 type HeartbeatRequest struct {
-	UserID      string      `json:"user_id"`
-	Username    string      `json:"username"`
-	DisplayName string      `json:"display_name"`
-	AvatarURL   string      `json:"avatar_url,omitempty"`
-	Stats       FriendStats `json:"stats"`
+	UserID       string        `json:"user_id"`
+	Username     string        `json:"username"`
+	DisplayName  string        `json:"display_name"`
+	AvatarURL    string        `json:"avatar_url,omitempty"`
+	ProfileTheme *ProfileTheme `json:"profile_theme,omitempty"`
+	Stats        FriendStats   `json:"stats"`
 }
 
 type AddFriendRequest struct {
@@ -84,6 +92,7 @@ func init() {
 			LastActiveAt: now - 30_000,
 			Bio:          "Sedang bedah alur async JavaScript & Node.js.",
 			Badges:       []string{"Penjelajah JS", "Streak 7 Hari", "Bug Hunter"},
+			ProfileTheme: &ProfileTheme{PresetID: "sunset-amber", PrimaryColor: "#f59e0b", AccentColor: "#ef4444"},
 			Stats: FriendStats{
 				XP:               480,
 				Streak:           7,
@@ -104,6 +113,7 @@ func init() {
 			LastActiveAt: now - 45_000,
 			Bio:          "Fokus latihan Python & struktur data harian.",
 			Badges:       []string{"Master Python", "Rajin Misi"},
+			ProfileTheme: &ProfileTheme{PresetID: "ocean-pulse", PrimaryColor: "#0ea5e9", AccentColor: "#6366f1"},
 			Stats: FriendStats{
 				XP:               340,
 				Streak:           5,
@@ -124,6 +134,7 @@ func init() {
 			LastActiveAt: now - 42*60_000,
 			Bio:          "Lagi eksplorasi backend Go & REST API.",
 			Badges:       []string{"Gopher Pemula"},
+			ProfileTheme: &ProfileTheme{PresetID: "cyber-teal", PrimaryColor: "#14b8a6", AccentColor: "#0284c7"},
 			Stats: FriendStats{
 				XP:               195,
 				Streak:           3,
@@ -144,6 +155,7 @@ func init() {
 			LastActiveAt: now - 15_000,
 			Bio:          "Suka tantangan cari bug PHP & TypeScript.",
 			Badges:       []string{"Detektif Bug", "Teman Aktif"},
+			ProfileTheme: &ProfileTheme{PresetID: "berry-violet", PrimaryColor: "#8b5cf6", AccentColor: "#ec4899"},
 			Stats: FriendStats{
 				XP:               290,
 				Streak:           6,
@@ -282,6 +294,7 @@ func handleFriendsHeartbeat(w http.ResponseWriter, r *http.Request) {
 		LastActiveAt: nowMs,
 		Bio:          "Aktif belajar di ExCode.",
 		Badges:       []string{"Pembelajar ExCode"},
+		ProfileTheme: req.ProfileTheme,
 		Stats:        req.Stats,
 	}
 	friendsStore.Unlock()

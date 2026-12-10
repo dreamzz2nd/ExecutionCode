@@ -1,4 +1,9 @@
 import type { LanguageId } from './languages';
+import {
+  normalizeProfileTheme,
+  PROFILE_THEME_PRESETS,
+  type ProfileThemeConfig
+} from './profileThemes';
 
 export type FriendStatus = 'online' | 'offline';
 
@@ -23,6 +28,7 @@ export interface FriendProfile {
   lastActiveAt: number;
   bio: string;
   badges: string[];
+  profileTheme?: ProfileThemeConfig;
   stats: FriendStats;
 }
 
@@ -48,6 +54,11 @@ export function createSeedFriends(now = Date.now()): FriendProfile[] {
       lastActiveAt: now - 30_000,
       bio: 'Sedang bedah alur async JavaScript & Node.js.',
       badges: ['Penjelajah JS', 'Streak 7 Hari', 'Bug Hunter'],
+      profileTheme: {
+        presetId: 'sunset-amber',
+        primaryColor: '#f59e0b',
+        accentColor: '#ef4444'
+      },
       stats: {
         xp: 480,
         streak: 7,
@@ -68,6 +79,11 @@ export function createSeedFriends(now = Date.now()): FriendProfile[] {
       lastActiveAt: now - 45_000,
       bio: 'Fokus latihan Python & struktur data harian.',
       badges: ['Master Python', 'Rajin Misi'],
+      profileTheme: {
+        presetId: 'ocean-pulse',
+        primaryColor: '#0ea5e9',
+        accentColor: '#6366f1'
+      },
       stats: {
         xp: 340,
         streak: 5,
@@ -88,6 +104,11 @@ export function createSeedFriends(now = Date.now()): FriendProfile[] {
       lastActiveAt: now - 15_000,
       bio: 'Suka tantangan cari bug PHP & TypeScript.',
       badges: ['Detektif Bug', 'Teman Aktif'],
+      profileTheme: {
+        presetId: 'berry-violet',
+        primaryColor: '#8b5cf6',
+        accentColor: '#ec4899'
+      },
       stats: {
         xp: 290,
         streak: 6,
@@ -108,6 +129,11 @@ export function createSeedFriends(now = Date.now()): FriendProfile[] {
       lastActiveAt: now - 42 * 60_000,
       bio: 'Lagi eksplorasi backend Go & REST API.',
       badges: ['Gopher Pemula'],
+      profileTheme: {
+        presetId: 'cyber-teal',
+        primaryColor: '#14b8a6',
+        accentColor: '#0284c7'
+      },
       stats: {
         xp: 195,
         streak: 3,
@@ -148,12 +174,35 @@ export function createSeedMessages(userId: string, now = Date.now()): Record<str
   };
 }
 
+export function pickThemeForSeedOrUsername(idOrUsername: string): ProfileThemeConfig {
+  const seeds = createSeedFriends();
+  const seedMatch = seeds.find((s) => s.id === idOrUsername || s.username === idOrUsername);
+  if (seedMatch?.profileTheme) return seedMatch.profileTheme;
+  let hash = 0;
+  for (let i = 0; i < idOrUsername.length; i++) {
+    hash = (hash * 31 + idOrUsername.charCodeAt(i)) >>> 0;
+  }
+  const preset = PROFILE_THEME_PRESETS[hash % PROFILE_THEME_PRESETS.length];
+  return {
+    presetId: preset.id,
+    primaryColor: preset.primaryColor,
+    accentColor: preset.accentColor
+  };
+}
+
 export function loadStoredFriends(scope: string): FriendProfile[] {
   try {
     const raw = localStorage.getItem(`${FRIENDS_STORAGE_PREFIX}${scope}`);
     if (raw) {
       const parsed = JSON.parse(raw) as FriendProfile[];
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((f) => ({
+          ...f,
+          profileTheme: f.profileTheme
+            ? normalizeProfileTheme(f.profileTheme)
+            : pickThemeForSeedOrUsername(f.id || f.username)
+        }));
+      }
     }
   } catch {
     // ignore storage errors
@@ -228,15 +277,27 @@ export function buildSeedReply(friend: FriendProfile, userText: string): string 
 }
 
 function mapServerFriend(raw: any): FriendProfile {
+  const id = String(raw.id || '');
+  const username = String(raw.username || '');
+  const rawTheme = raw.profile_theme;
+  const profileTheme = rawTheme
+    ? normalizeProfileTheme({
+        presetId: rawTheme.preset_id,
+        primaryColor: rawTheme.primary_color,
+        accentColor: rawTheme.accent_color
+      })
+    : pickThemeForSeedOrUsername(id || username);
+
   return {
-    id: String(raw.id || ''),
-    username: String(raw.username || ''),
+    id,
+    username,
     displayName: String(raw.display_name || raw.username || 'Teman ExCode'),
     avatarUrl: raw.avatar_url ? String(raw.avatar_url) : undefined,
     status: raw.status === 'online' ? 'online' : 'offline',
     lastActiveAt: Number(raw.last_active_at) || Date.now(),
     bio: String(raw.bio || 'Pembelajar di ExCode.'),
     badges: Array.isArray(raw.badges) ? raw.badges.map(String) : [],
+    profileTheme,
     stats: {
       xp: Number(raw.stats?.xp) || 0,
       streak: Number(raw.stats?.streak) || 0,
@@ -256,9 +317,11 @@ export async function sendFriendsHeartbeat(payload: {
   username: string;
   displayName: string;
   avatarUrl?: string;
+  profileTheme?: ProfileThemeConfig;
   stats: FriendStats;
 }): Promise<boolean> {
   try {
+    const theme = normalizeProfileTheme(payload.profileTheme);
     const res = await fetch('/api/friends/heartbeat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -267,6 +330,11 @@ export async function sendFriendsHeartbeat(payload: {
         username: payload.username,
         display_name: payload.displayName,
         avatar_url: payload.avatarUrl || '',
+        profile_theme: {
+          preset_id: theme.presetId,
+          primary_color: theme.primaryColor,
+          accent_color: theme.accentColor
+        },
         stats: {
           xp: payload.stats.xp,
           streak: payload.stats.streak,

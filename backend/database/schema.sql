@@ -15,6 +15,9 @@ CREATE TABLE IF NOT EXISTS users (
     hearts INT DEFAULT 5,          -- ❤️ Sisa nyawa kuis
     energy INT DEFAULT 5,          -- 🔋 Batre Energi harian
     xp INT DEFAULT 120,            -- 💎 Total poin XP
+    profile_theme_id VARCHAR(50) DEFAULT 'excode-classic',
+    profile_theme_primary VARCHAR(16) DEFAULT '#58cc02',
+    profile_theme_accent VARCHAR(16) DEFAULT '#1cb0f6',
     is_online BOOLEAN DEFAULT FALSE,
     last_active_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

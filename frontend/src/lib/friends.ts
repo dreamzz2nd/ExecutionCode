@@ -122,22 +122,56 @@ export function deriveDefaultUsername(displayName: string, email?: string, githu
   return sanitizeUsername(scope || 'excode_user') || 'excode_user';
 }
 
-export function loadUserProfileMeta(scope: string): { username?: string; bio?: string } {
+export const USERNAME_CHANGE_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface UserProfileMeta {
+  username?: string;
+  bio?: string;
+  usernameUpdatedAt?: number;
+}
+
+export function loadUserProfileMeta(scope: string): UserProfileMeta {
   try {
     const raw = localStorage.getItem(`${CUSTOM_PROFILE_META_PREFIX}${scope}`);
-    if (raw) return JSON.parse(raw) as { username?: string; bio?: string };
+    if (raw) return JSON.parse(raw) as UserProfileMeta;
   } catch {
     // ignore
   }
   return {};
 }
 
-export function saveUserProfileMeta(scope: string, meta: { username?: string; bio?: string }): void {
+export function saveUserProfileMeta(scope: string, meta: UserProfileMeta): void {
   try {
     localStorage.setItem(`${CUSTOM_PROFILE_META_PREFIX}${scope}`, JSON.stringify(meta));
   } catch {
     // ignore
   }
+}
+
+export function getUsernameChangeCooldown(
+  usernameUpdatedAt?: number,
+  nowMs = Date.now()
+): { canChange: boolean; remainingMs: number; remainingLabel: string } {
+  if (!usernameUpdatedAt || usernameUpdatedAt <= 0) {
+    return { canChange: true, remainingMs: 0, remainingLabel: '' };
+  }
+  const elapsed = Math.max(0, nowMs - usernameUpdatedAt);
+  if (elapsed >= USERNAME_CHANGE_COOLDOWN_MS) {
+    return { canChange: true, remainingMs: 0, remainingLabel: '' };
+  }
+  const remainingMs = USERNAME_CHANGE_COOLDOWN_MS - elapsed;
+  const totalHours = Math.ceil(remainingMs / 3_600_000);
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  const remainingLabel =
+    days > 0
+      ? hours > 0
+        ? `${days} hari ${hours} jam`
+        : `${days} hari`
+      : totalHours >= 1
+        ? `${totalHours} jam`
+        : `${Math.max(1, Math.ceil(remainingMs / 60_000))} menit`;
+  return { canChange: false, remainingMs, remainingLabel };
 }
 
 export function computeFriendStatus(lastActiveAt: number, explicitStatus?: string): FriendStatus {

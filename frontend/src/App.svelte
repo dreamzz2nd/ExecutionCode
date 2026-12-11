@@ -273,8 +273,16 @@
         const completedCount = typeof parsed.completedLessons === 'number' ? parsed.completedLessons : 0;
         const correctCount = typeof parsed.correctQuizzes === 'number' ? parsed.correctQuizzes : 0;
 
-        let parsedXp = typeof parsed.xp === 'number' ? parsed.xp : 0;
-        if (!isV3 && parsedXp === 120 && completedCount === 0 && correctCount === 0) {
+        const storedDaily = loadStoredDailyStatsForScope(scope);
+        const hasHyperWeekly = Boolean(loadStoredHyperSubscription(scope).lastWeeklyRewardWeekKey);
+        const hasProgressOrReward =
+          completedCount > 0 ||
+          correctCount > 0 ||
+          storedDaily.claimedQuestIds.length > 0 ||
+          hasHyperWeekly;
+
+        let parsedXp = typeof parsed.xp === 'number' ? Math.max(0, parsed.xp) : 0;
+        if (!hasProgressOrReward) {
           parsedXp = 0;
         }
 
@@ -290,7 +298,9 @@
 
         const storedWeekKey = typeof parsed.weeklyXpWeekKey === 'string' ? parsed.weeklyXpWeekKey : '';
         let resolvedWeeklyXp = 0;
-        if (storedWeekKey === currentWeekKey && typeof parsed.weeklyXp === 'number') {
+        if (!hasProgressOrReward) {
+          resolvedWeeklyXp = 0;
+        } else if (storedWeekKey === currentWeekKey && typeof parsed.weeklyXp === 'number') {
           resolvedWeeklyXp = Math.max(0, parsed.weeklyXp);
         } else if (!storedWeekKey && parsedXp > 0 && (completedCount > 0 || correctCount > 0)) {
           resolvedWeeklyXp = parsedXp;
@@ -447,6 +457,7 @@
   let hyperSubscription = $state<HyperSubscriptionState>(initialHyperSub);
   let receivedFamilyRecord = $state<HyperFamilyRecord | null>(null);
   let hyperWeeklyNotice = $state('');
+  let showNewAccountWelcomeModal = $state(false);
   let nowHyperTickMs = $state(Date.now());
   let isHyperOwnActive = $derived(isOwnHyperSubscriptionActive(hyperSubscription, nowHyperTickMs));
   let isHyperFamilyMember = $derived(
@@ -1638,13 +1649,31 @@
     return `Login GitHub gagal (${code}). Silakan coba lagi.`;
   }
 
+  function ensureNewAccountZeroDiamond() {
+    const normDaily = normalizeDailyActivityStats(dailyStats, getEffectiveDateKey());
+    const hasHyperWeekly = Boolean(hyperSubscription.lastWeeklyRewardWeekKey);
+    if (
+      completedLessons === 0 &&
+      correctQuizzes === 0 &&
+      normDaily.claimedQuestIds.length === 0 &&
+      !hasHyperWeekly
+    ) {
+      xp = 0;
+      weeklyXp = 0;
+    }
+  }
+
   async function startOnboardingAfterLogin(targetUser?: AppAuthUser | null, targetGh?: GithubUser | null) {
     const scope = resolveAccountScope(targetUser ?? appUser, targetGh ?? githubUser);
+    if (scope !== currentAccountScope) {
+      applyAccountWorkspace(scope);
+    }
     const localExisting = loadStoredOnboardingForScope(scope);
     if (localExisting) {
       onboardingProfile = localExisting;
       selectedLanguageId = resolvePreferredLanguageId(localExisting);
       activeTrackLang = localExisting.favoriteLanguage;
+      ensureNewAccountZeroDiamond();
       canCancelOnboarding = false;
       activeView = 'home';
       return;
@@ -1662,6 +1691,7 @@
           onboardingProfile = cloudProfile;
           selectedLanguageId = resolvePreferredLanguageId(cloudProfile);
           activeTrackLang = cloudProfile.favoriteLanguage;
+          ensureNewAccountZeroDiamond();
           try {
             localStorage.setItem(`${ONBOARDING_STORAGE_PREFIX}${scope}`, JSON.stringify(cloudProfile));
           } catch {
@@ -1676,6 +1706,8 @@
       }
     }
 
+    // Validasi akun baru: Diamond awal wajib 0
+    ensureNewAccountZeroDiamond();
     canCancelOnboarding = false;
     activeView = 'onboarding';
   }
@@ -1711,11 +1743,18 @@
   }
 
   function handleCompleteOnboarding(profile: UserOnboardingProfile) {
+    const isNewAccountSetup = !onboardingProfile;
     onboardingProfile = profile;
     try {
       localStorage.setItem(`${ONBOARDING_STORAGE_PREFIX}${currentAccountScope}`, JSON.stringify(profile));
     } catch {
       // abaikan
+    }
+    if (isNewAccountSetup) {
+      ensureNewAccountZeroDiamond();
+      energy = 25;
+      hearts = 5;
+      showNewAccountWelcomeModal = true;
     }
     selectedLanguageId = profile.favoriteLanguage;
     activeTrackLang = profile.favoriteLanguage;
@@ -1747,7 +1786,7 @@
       handleOpenProject(starterProj.id, false);
     }
 
-    homeTab = profile.mainGoal === 'bedah_repo' ? 'workspace' : 'learn';
+    homeTab = isNewAccountSetup ? 'learn' : (profile.mainGoal === 'bedah_repo' ? 'workspace' : 'learn');
     activeView = 'home';
   }
 
@@ -1946,6 +1985,7 @@
     hyperSubscription = nextHyperSub;
     receivedFamilyRecord = null;
     hyperWeeklyNotice = '';
+    showNewAccountWelcomeModal = false;
     if (nextOnboarding) {
       selectedLanguageId = resolvePreferredLanguageId(nextOnboarding);
       activeTrackLang = nextOnboarding.favoriteLanguage;
@@ -2002,14 +2042,28 @@
         const effectiveWeekKey = getEffectiveWeekKey();
         const cloudCompleted = typeof g.completedLessons === 'number' ? g.completedLessons : 0;
         const cloudCorrect = typeof g.correctQuizzes === 'number' ? g.correctQuizzes : 0;
+        const cloudClaimedCount = Array.isArray((g.dailyStats as any)?.claimedQuestIds)
+          ? (g.dailyStats as any).claimedQuestIds.length
+          : 0;
+        const cloudHasHyperReward = Boolean((g.hyperSubscription as any)?.lastWeeklyRewardWeekKey);
+        const cloudHasProgressOrReward =
+          cloudCompleted > 0 || cloudCorrect > 0 || cloudClaimedCount > 0 || cloudHasHyperReward;
         const isCloudV3 = g.statsVersion === STATS_DEFAULTS_VERSION;
         const cloudEarnedXp =
-          isCloudV3 || cloudCompleted > 0 || cloudCorrect > 0 || (typeof g.xp === 'number' && g.xp > 120)
-            ? (typeof g.xp === 'number' ? g.xp : 0)
+          cloudHasProgressOrReward &&
+          (isCloudV3 || cloudCompleted > 0 || cloudCorrect > 0 || (typeof g.xp === 'number' && g.xp > 120))
+            ? (typeof g.xp === 'number' ? Math.max(0, g.xp) : 0)
             : 0;
-        if (cloudEarnedXp > 0) xp = Math.max(xp, cloudEarnedXp);
+        if (!cloudHasProgressOrReward && completedLessons === 0 && correctQuizzes === 0) {
+          xp = 0;
+        } else if (cloudEarnedXp > 0) {
+          xp = Math.max(xp, cloudEarnedXp);
+        }
         const cloudWeekKey = typeof g.weeklyXpWeekKey === 'string' ? g.weeklyXpWeekKey : '';
-        if (cloudWeekKey === effectiveWeekKey && typeof g.weeklyXp === 'number') {
+        if (!cloudHasProgressOrReward && completedLessons === 0 && correctQuizzes === 0) {
+          weeklyXp = 0;
+          weeklyXpWeekKey = effectiveWeekKey;
+        } else if (cloudWeekKey === effectiveWeekKey && typeof g.weeklyXp === 'number') {
           if (weeklyXpWeekKey === effectiveWeekKey) {
             weeklyXp = Math.max(weeklyXp, Math.max(0, g.weeklyXp));
           } else {
@@ -2368,6 +2422,7 @@
     {hearts}
     {streak}
     {energy}
+    {debugDayOffset}
     {dailyStats}
     {profileTheme}
     hyperSubscription={hyperSubscription}
@@ -2377,6 +2432,8 @@
     {isHyperFamilyMember}
     {hyperWeeklyNotice}
     onDismissHyperWeeklyNotice={() => (hyperWeeklyNotice = '')}
+    showNewAccountWelcomePopup={showNewAccountWelcomeModal}
+    onDismissNewAccountWelcomePopup={() => (showNewAccountWelcomeModal = false)}
     onActivateHyperPlan={handleActivateHyperPlan}
     onUpdateHyperFamilyMembers={handleUpdateHyperFamilyMembers}
     {completedLessons}

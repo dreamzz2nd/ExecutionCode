@@ -40,6 +40,7 @@
     countLocalUnreadForUser,
     deriveDefaultUsername,
     fetchRealLeaderboardUsers,
+    getUsernameChangeCooldown,
     loadUserProfileMeta,
     mapServerFriend,
     markFriendshipAcceptedLocally,
@@ -47,8 +48,10 @@
     registerAndHeartbeatUser,
     resolveFriendshipsSnapshot,
     respondRealFriendRequest,
+    sanitizeUsername,
     saveLocalMessageForPair,
     saveSharedUser,
+    saveUserProfileMeta,
     subscribeBackendFriendsStream,
     subscribeFriendshipsRealtime,
     subscribeLocalFriendsBroadcast,
@@ -120,6 +123,7 @@
     hearts: number;
     streak: number;
     energy: number;
+    debugDayOffset?: number;
     dailyStats: DailyActivityStats;
     profileTheme?: ProfileThemeConfig;
     hyperSubscription?: HyperSubscriptionState;
@@ -129,6 +133,8 @@
     isHyperFamilyMember?: boolean;
     hyperWeeklyNotice?: string;
     onDismissHyperWeeklyNotice?: () => void;
+    showNewAccountWelcomePopup?: boolean;
+    onDismissNewAccountWelcomePopup?: () => void;
     onActivateHyperPlan?: (planId: HyperPlanId) => Promise<{ ok: boolean; error?: string }> | void;
     onUpdateHyperFamilyMembers?: (members: HyperFamilyMember[]) => Promise<void> | void;
     completedLessons: number;
@@ -189,6 +195,7 @@
     hearts,
     streak,
     energy,
+    debugDayOffset = 0,
     dailyStats,
     profileTheme = DEFAULT_PROFILE_THEME,
     hyperSubscription = createEmptyHyperSubscription(),
@@ -198,6 +205,8 @@
     isHyperFamilyMember = false,
     hyperWeeklyNotice = '',
     onDismissHyperWeeklyNotice,
+    showNewAccountWelcomePopup = false,
+    onDismissNewAccountWelcomePopup,
     onActivateHyperPlan,
     onUpdateHyperFamilyMembers,
     completedLessons,
@@ -264,6 +273,77 @@
     avatarUrl: string;
     label: string;
   } | null>(null);
+  let profileMetaTick = $state(0);
+  let showEditUsernameModal = $state(false);
+  let usernameInput = $state('');
+  let usernameError = $state('');
+  let usernameSuccessNotice = $state('');
+
+  const currentProfileMeta = $derived.by(() => {
+    void profileMetaTick;
+    return loadUserProfileMeta(accountScope);
+  });
+
+  const currentProfileUsername = $derived.by(() => {
+    const displayName = primaryAccount?.name || 'Pengguna ExCode';
+    return (
+      currentProfileMeta.username ||
+      deriveDefaultUsername(displayName, appUser?.email || '', githubUser?.login || '', accountScope)
+    );
+  });
+
+  const effectiveNowMs = $derived.by(() => {
+    void debugDayOffset;
+    void profileMetaTick;
+    return Date.now() + debugDayOffset * 86_400_000;
+  });
+
+  const usernameCooldown = $derived(
+    getUsernameChangeCooldown(currentProfileMeta.usernameUpdatedAt, effectiveNowMs)
+  );
+
+  function openEditUsernameModal() {
+    usernameError = '';
+    usernameSuccessNotice = '';
+    usernameInput = currentProfileUsername;
+    showEditUsernameModal = true;
+    sound.playStep();
+  }
+
+  function handleSaveUsernameChange() {
+    if (!isLoggedIn || accountScope === 'guest') return;
+    const latestMeta = loadUserProfileMeta(accountScope);
+    const nowMs = Date.now() + debugDayOffset * 86_400_000;
+    const cooldown = getUsernameChangeCooldown(latestMeta.usernameUpdatedAt, nowMs);
+    if (!cooldown.canChange) {
+      usernameError = `Username hanya dapat diubah 1 minggu sekali. Coba lagi dalam ${cooldown.remainingLabel}.`;
+      sound.playError();
+      return;
+    }
+
+    const cleaned = sanitizeUsername(usernameInput);
+    if (cleaned.length < 3) {
+      usernameError = 'Username minimal 3 karakter (huruf kecil, angka, titik, atau garis bawah).';
+      sound.playError();
+      return;
+    }
+    if (cleaned === currentProfileUsername) {
+      usernameError = 'Masukkan username baru yang berbeda dari username saat ini.';
+      sound.playError();
+      return;
+    }
+
+    saveUserProfileMeta(accountScope, {
+      ...latestMeta,
+      username: cleaned,
+      usernameUpdatedAt: nowMs
+    });
+    profileMetaTick += 1;
+    showEditUsernameModal = false;
+    usernameSuccessNotice = `Username berhasil diubah menjadi @${cleaned}. Perubahan berikutnya tersedia 7 hari lagi.`;
+    sound.playSuccess();
+    void syncPresenceHeartbeat();
+  }
 
   async function handleOwnProfileAvatarUpload(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
@@ -1856,9 +1936,14 @@
                     </span>
                   {/if}
                 </div>
-                {#if primaryAccount?.subLabel}
+                {#if isLoggedIn || primaryAccount?.subLabel}
                   <p class="text-xs font-bold text-gray-500">
-                    {primaryAccount.subLabel}
+                    {#if isLoggedIn}
+                      <span class="text-[#1899d6] font-black">@{currentProfileUsername}</span>
+                      {#if primaryAccount?.subLabel} • {primaryAccount.subLabel}{/if}
+                    {:else if primaryAccount?.subLabel}
+                      {primaryAccount.subLabel}
+                    {/if}
                   </p>
                 {/if}
                 {#if isLoggedIn && onUpdateProfileAvatar}
@@ -1871,6 +1956,17 @@
                     >
                       <FlatIcon name="camera" sizeClass="w-3.5 h-3.5" />
                       <span>{profileAvatarUploading ? 'Memproses...' : 'Ubah Foto Profil'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onclick={openEditUsernameModal}
+                      class="px-3 py-1 rounded-xl border-2 border-gray-200 bg-white hover:bg-gray-100 text-gray-700 text-[11px] font-black cursor-pointer transition-colors inline-flex items-center gap-1.5"
+                      title={usernameCooldown.canChange
+                        ? 'Ubah username (1 minggu sekali)'
+                        : `Dapat diubah lagi dalam ${usernameCooldown.remainingLabel}`}
+                    >
+                      <FlatIcon name="user" sizeClass="w-3.5 h-3.5 text-gray-500" />
+                      <span>Ubah Username</span>
                     </button>
                     {#if onboardingProfile?.avatarMode === 'upload' && onboardingProfile?.avatarUrl}
                       <button
@@ -1892,6 +1988,9 @@
                   </div>
                   {#if profileAvatarError}
                     <p class="text-[11px] font-bold text-rose-500">{profileAvatarError}</p>
+                  {/if}
+                  {#if usernameSuccessNotice}
+                    <p class="text-[11px] font-bold text-[#58a700]">{usernameSuccessNotice}</p>
                   {/if}
                 {/if}
               </div>
@@ -2594,6 +2693,153 @@
             Ya, Ganti Foto
           </button>
         </div>
+      </div>
+    </div>
+  {/if}
+
+  <!-- ================= POP-UP UBAH USERNAME (1 MINGGU SEKALI) ================= -->
+  {#if showEditUsernameModal}
+    {@const previewClean = sanitizeUsername(usernameInput)}
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="edit-username-title"
+      class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+    >
+      <div class="duo-card max-w-sm w-full p-5 bg-white space-y-4 animate-pop">
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-2.5">
+            <span class="w-9 h-9 rounded-xl bg-sky-100 text-[#1899d6] flex items-center justify-center shrink-0">
+              <FlatIcon name="user" sizeClass="w-4 h-4" />
+            </span>
+            <div>
+              <h3 id="edit-username-title" class="text-sm font-black text-gray-800">
+                Ubah Username
+              </h3>
+              <p class="text-[11px] font-bold text-gray-400">
+                Saat ini: @{currentProfileUsername}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onclick={() => (showEditUsernameModal = false)}
+            aria-label="Tutup ubah username"
+            class="w-7 h-7 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 font-black text-xs flex items-center justify-center cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800 leading-relaxed">
+          {#if usernameCooldown.canChange}
+            Username hanya dapat diubah <strong>1 minggu sekali</strong> (setiap 7 hari).
+          {:else}
+            Kamu sudah mengubah username minggu ini. Dapat diubah lagi dalam <strong>{usernameCooldown.remainingLabel}</strong>.
+          {/if}
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="profile-username-input" class="block text-xs font-black text-gray-700">
+            Username Baru
+          </label>
+          <input
+            id="profile-username-input"
+            type="text"
+            bind:value={usernameInput}
+            disabled={!usernameCooldown.canChange}
+            maxlength="28"
+            placeholder="contoh: rafi_coder"
+            class="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm font-bold text-gray-800 focus:outline-none focus:border-[#1cb0f6] focus:bg-white disabled:opacity-60"
+          />
+          <p class="text-[11px] font-bold text-gray-400">
+            Preview: <span class="text-[#1899d6]">@{previewClean || '...'}</span> (huruf kecil, angka, titik, strip, garis bawah)
+          </p>
+          {#if usernameError}
+            <p class="text-xs font-bold text-rose-500">{usernameError}</p>
+          {/if}
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-0.5">
+          <button
+            type="button"
+            onclick={() => (showEditUsernameModal = false)}
+            class="duo-btn duo-outline px-4 py-2 text-xs bg-white!"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            disabled={!usernameCooldown.canChange}
+            onclick={handleSaveUsernameChange}
+            class="duo-btn duo-blue px-4 py-2 text-xs"
+          >
+            Simpan Username
+          </button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  <!-- ================= POP-UP SELAMAT DATANG AKUN BARU (25 BATRE + 5 NYAWA) ================= -->
+  {#if showNewAccountWelcomePopup}
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="new-account-welcome-title"
+      class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+    >
+      <div class="duo-card max-w-sm w-full p-6 bg-white text-center space-y-5 animate-pop">
+        <div class="w-20 h-20 mx-auto rounded-3xl bg-[#f0faff] border-2 border-sky-200 border-b-4 flex items-center justify-center p-2">
+          <img src={momoImg} alt="Momo" class="w-full h-full object-contain" />
+        </div>
+
+        <div class="space-y-1.5">
+          <h3 id="new-account-welcome-title" class="text-xl font-black text-gray-800">
+            Selamat Datang di ExCode!
+          </h3>
+          <p class="text-xs sm:text-sm font-bold text-gray-500 leading-relaxed">
+            Hai {primaryAccount ? primaryAccount.name : 'Pembelajar'}! Kamu mendapatkan bekal awal untuk memulai petualangan belajarmu. Gunakan dengan bijak ya!
+          </p>
+        </div>
+
+        <!-- Kedua item: hanya icon dan angka tanpa teks tambahan -->
+        <div class="grid grid-cols-2 gap-3">
+          <div
+            class="p-4 rounded-2xl border-2 border-amber-200 bg-amber-50/80 flex items-center justify-center gap-2.5"
+            title="25 Batre Energi"
+          >
+            <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M16 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2zm4 3v4h1a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-1zm-9.5-1.5L7.5 13H10l-.5 3.5 3-4.5H10l.5-3.5z" />
+              </svg>
+            </div>
+            <span class="text-2xl font-black text-amber-600 tabular-nums leading-none">25</span>
+          </div>
+
+          <div
+            class="p-4 rounded-2xl border-2 border-rose-200 bg-rose-50/80 flex items-center justify-center gap-2.5"
+            title="5 Nyawa"
+          >
+            <div class="w-10 h-10 rounded-xl bg-rose-100 text-rose-500 flex items-center justify-center shrink-0">
+              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+              </svg>
+            </div>
+            <span class="text-2xl font-black text-rose-600 tabular-nums leading-none">5</span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onclick={() => {
+            sound.playSuccess();
+            onDismissNewAccountWelcomePopup?.();
+          }}
+          class="duo-btn duo-green w-full py-3 text-sm"
+        >
+          Mulai Belajar!
+        </button>
       </div>
     </div>
   {/if}

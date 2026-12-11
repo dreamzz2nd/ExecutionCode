@@ -826,7 +826,7 @@ export async function searchRegisteredUsers(
     });
 
   const cloudPromise = isFirebaseAuth
-    ? withTimeout(listCloudRegisteredUsers(currentUserId, Boolean(options?.forceCloud)), 2500, null).then(
+    ? withTimeout(listCloudRegisteredUsers(currentUserId, Boolean(options?.forceCloud)), 1000, null).then(
         (cloudUsers) => {
           if (!cloudUsers) return;
           for (const cu of cloudUsers) {
@@ -835,11 +835,18 @@ export async function searchRegisteredUsers(
             newlyFetched.push(mapped);
             merged.set(mapped.id, pickFresherUserProfile(merged.get(mapped.id), mapped));
           }
+          options?.onPartial?.(filterAndSortUsers(merged.values(), currentUserId, q));
         }
       )
     : Promise.resolve();
 
-  await Promise.all([backendPromise, cloudPromise]);
+  // Prioritaskan backend aaPanel MySQL; tunggu cloud maksimal 1 detik hanya jika backend belum memberi hasil
+  const backendDone = await backendPromise.then(() => merged.size > 0);
+  if (!backendDone) {
+    await cloudPromise;
+  } else {
+    void cloudPromise;
+  }
 
   if (newlyFetched.length > 0) {
     saveSharedUsersBatch(newlyFetched);
@@ -870,26 +877,19 @@ export async function fetchRealLeaderboardUsers(
     }
   }
 
-  // 2. Cloud Firestore (pengguna nyata yang terdaftar di web / https://www.excode.biz.id/)
+  // 2. Prioritaskan Go Backend aaPanel + MySQL (/api/leaderboard), jalankan paralel dengan cloud timeout singkat (1.2s)
   let cloudAvailable = false;
-  const cloudUsers = await listCloudLeaderboardUsers();
-  if (cloudUsers) {
-    cloudAvailable = true;
-    for (const cu of cloudUsers) {
-      const mapped = mapCloudUserToFriend(cu);
-      saveSharedUser(mapped);
-      merged.set(mapped.id, pickFresherUserProfile(merged.get(mapped.id), mapped));
-    }
-  }
+  let loadedFromBackend = false;
 
-  // 3. Go Backend leaderboard / directory (jika aktif)
-  let loadedFromLeaderboardApi = false;
-  try {
-    const res = await fetch(`/api/leaderboard?week_key=${encodeURIComponent(activeWeekKey)}`);
-    if (res.ok) {
+  const backendLeaderboardPromise = fetchWithTimeout(
+    `/api/leaderboard?week_key=${encodeURIComponent(activeWeekKey)}`,
+    undefined,
+    2500
+  )
+    .then(async (res) => {
+      if (!res.ok) return false;
       const json = await res.json().catch(() => null);
       if (json?.success && Array.isArray(json.data?.users)) {
-        loadedFromLeaderboardApi = true;
         for (const raw of json.data.users) {
           const mapped = mapServerFriend(raw);
           if (mapped.id) {
@@ -897,16 +897,36 @@ export async function fetchRealLeaderboardUsers(
             merged.set(mapped.id, pickFresherUserProfile(merged.get(mapped.id), mapped));
           }
         }
+        return true;
       }
-    }
-  } catch {
-    // abaikan jika backend offline
+      return false;
+    })
+    .catch(() => false);
+
+  const cloudPromise = withTimeout(listCloudLeaderboardUsers(), 1200, null)
+    .then((cloudUsers) => {
+      if (!cloudUsers) return;
+      cloudAvailable = true;
+      for (const cu of cloudUsers) {
+        const mapped = mapCloudUserToFriend(cu);
+        saveSharedUser(mapped);
+        merged.set(mapped.id, pickFresherUserProfile(merged.get(mapped.id), mapped));
+      }
+    })
+    .catch(() => {});
+
+  const [backendOk] = await Promise.all([backendLeaderboardPromise, cloudPromise]);
+  loadedFromBackend = backendOk;
+  if (loadedFromBackend) {
+    cloudAvailable = true;
   }
 
-  if (!loadedFromLeaderboardApi && currentUserId) {
+  if (!loadedFromBackend && currentUserId) {
     try {
-      const res = await fetch(
-        `/api/friends/search?user_id=${encodeURIComponent(currentUserId)}&q=`
+      const res = await fetchWithTimeout(
+        `/api/friends/search?user_id=${encodeURIComponent(currentUserId)}&q=`,
+        undefined,
+        2000
       );
       if (res.ok) {
         const json = await res.json().catch(() => null);
@@ -988,21 +1008,27 @@ export async function resolveFriendshipsSnapshot(
   let cloudOk = !isFirebaseAuth;
   let effectiveCloud = cloudRecords;
 
-  // Jalankan pengambilan Cloud Firestore dan Backend Relay secara PARALEL
+  // Prioritaskan Backend aaPanel MySQL (/api/friends/list); jalankan Cloud Firestore paralel tanpa menahan lama
   const cloudFetchPromise =
     isFirebaseAuth && (forceFetchCloud || effectiveCloud === null)
-      ? withTimeout(fetchCloudFriendshipsOnce(currentUserId), 2500, null)
+      ? withTimeout(fetchCloudFriendshipsOnce(currentUserId), 1200, null)
       : Promise.resolve(effectiveCloud);
 
   const backendListPromise = fetchWithTimeout(
     `/api/friends/list?user_id=${encodeURIComponent(currentUserId)}`,
     undefined,
-    1500
+    2500
   )
     .then(async (res) => (res.ok ? await res.json().catch(() => null) : null))
     .catch(() => null);
 
-  const [fetchedCloud, backendJson] = await Promise.all([cloudFetchPromise, backendListPromise]);
+  const backendJson = await backendListPromise;
+  const fetchedCloud = backendJson?.success
+    ? await withTimeout(cloudFetchPromise, 400, null)
+    : await cloudFetchPromise;
+  if (backendJson?.success) {
+    cloudOk = true;
+  }
 
   if (fetchedCloud !== null) {
     effectiveCloud = fetchedCloud;
@@ -1276,7 +1302,18 @@ export async function sendRealFriendRequest(
     })
     .catch(() => ({ ok: false, accepted: false }));
 
-  const [cloudRes, backendRes] = await Promise.all([cloudPromise, backendPromise]);
+  // Prioritaskan Backend aaPanel MySQL (/api/friends/add) agar instan; Firestore tetap disinkronkan di background
+  const backendRes = await backendPromise;
+  if (backendRes.ok) {
+    void cloudPromise;
+    return {
+      status: backendRes.accepted ? 'accepted' : status,
+      cloudSaved: false,
+      backendSaved: true
+    };
+  }
+
+  const cloudRes = await cloudPromise;
 
   let cloudSaved = false;
   let cloudError: string | undefined;

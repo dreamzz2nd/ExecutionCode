@@ -2147,12 +2147,24 @@
         }
       }
       if (cloud.projects.length > 0) {
-        projects = cloud.projects as ExCodeProject[];
+        const mergedMap = new Map<string, ExCodeProject>();
+        for (const lp of projects) {
+          mergedMap.set(lp.id, lp);
+        }
+        for (const cp of cloud.projects as ExCodeProject[]) {
+          const existing = mergedMap.get(cp.id);
+          if (!existing || (cp.updatedAt || 0) > (existing.updatedAt || 0)) {
+            mergedMap.set(cp.id, cp);
+          }
+        }
+        projects = Array.from(mergedMap.values()).sort(
+          (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
+        );
         if (cloud.aiAnalyses) {
           aiAnalysisByProject = { ...cloud.aiAnalyses, ...aiAnalysisByProject };
         }
         const firstActive = projects.find((p) => !p.trashed) ?? projects[0] ?? null;
-        if (firstActive && !projects.some((p) => p.id === activeProjectId)) {
+        if (firstActive && !activeProjectId) {
           handleOpenProject(firstActive.id, false);
         }
       }

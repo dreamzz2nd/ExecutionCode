@@ -81,7 +81,12 @@
     type ActivePathLesson,
     type LearningProgressState
   } from '../curriculum';
-  import { evaluateUserAwards } from '../awards';
+  import { evaluateUserAwards, syncAdminAwardsFromServer } from '../awards';
+  import {
+    claimUserRewardGrant,
+    fetchPendingUserRewards,
+    type UserRewardGrant
+  } from '../adminRewards';
   import { syncCustomQuestionsFromRemote } from '../customCurriculum';
   import {
     getExperienceLabel,
@@ -173,6 +178,7 @@
     onRetakeOnboarding?: () => void;
     onOpenPreferredLanguage?: (langId: LanguageId) => void;
     onClaimUnitChest: (langId: LanguageId) => void;
+    onClaimAdminReward?: (grant: UserRewardGrant) => void;
   }
 
   let {
@@ -241,7 +247,8 @@
     onLogout,
     onRetakeOnboarding,
     onOpenPreferredLanguage,
-    onClaimUnitChest
+    onClaimUnitChest,
+    onClaimAdminReward
   }: Props = $props();
 
   let isImportRepoView = $state(false);
@@ -403,16 +410,46 @@
     return dailyQuestsList.filter((q) => q.category === 'progress' && q.isCompleted && !q.isClaimed).length;
   });
 
-  const userAwards = $derived(
-    evaluateUserAwards({
+  let awardsVersion = $state(0);
+  let pendingAdminRewards = $state<UserRewardGrant[]>([]);
+  const activeAdminReward = $derived(pendingAdminRewards[0] ?? null);
+
+  const userAwards = $derived.by(() => {
+    awardsVersion;
+    return evaluateUserAwards({
       xp,
       streak,
       completedLessons,
       correctQuizzes,
       hasGithub: Boolean(githubUser?.login),
       codeStepsToday: normalizedDailyStats.codeStepsToday
-    })
-  );
+    });
+  });
+
+  $effect(() => {
+    void syncAdminAwardsFromServer().then(() => {
+      awardsVersion += 1;
+    });
+  });
+
+  $effect(() => {
+    if (!isLoggedIn || accountScope === 'guest') {
+      pendingAdminRewards = [];
+      return;
+    }
+    void fetchPendingUserRewards(accountScope).then((list) => {
+      pendingAdminRewards = list;
+    });
+  });
+
+  async function handleClaimActiveAdminReward() {
+    if (!activeAdminReward) return;
+    const grant = activeAdminReward;
+    pendingAdminRewards = pendingAdminRewards.filter((g) => g.id !== grant.id);
+    sound.playFanfare();
+    onClaimAdminReward?.(grant);
+    await claimUserRewardGrant(accountScope, grant.id);
+  }
 
   function updateIncomingPopupAndBadge(
     friends: FriendProfile[],
@@ -2318,6 +2355,7 @@
             currentUserStreak={streak}
             {supportedLanguageCount}
             onQuestionsChanged={() => (customQuestionsVersion += 1)}
+            onAwardsChanged={() => (awardsVersion += 1)}
           />
         {:else}
           <div class="duo-card p-8 text-center space-y-3 bg-white">
@@ -2839,6 +2877,42 @@
           class="duo-btn duo-green w-full py-3 text-sm"
         >
           Mulai Belajar!
+        </button>
+      </div>
+    </div>
+  {/if}
+
+  {#if activeAdminReward}
+    <div class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4">
+      <div class="duo-card max-w-sm w-full p-6 bg-white text-center space-y-4">
+        <div class="w-16 h-16 mx-auto rounded-2xl bg-amber-100 border-2 border-amber-300 flex items-center justify-center text-3xl">
+          🎁
+        </div>
+        <div class="space-y-1">
+          <p class="text-[11px] font-black uppercase tracking-wider text-amber-600">
+            Hadiah Acak dari Admin
+          </p>
+          <h3 class="text-lg font-black text-gray-800">{activeAdminReward.title}</h3>
+          {#if activeAdminReward.description}
+            <p class="text-xs font-bold text-gray-500">{activeAdminReward.description}</p>
+          {/if}
+        </div>
+        <div class="py-2.5 px-4 rounded-2xl bg-emerald-50 border-2 border-emerald-200 text-sm font-black text-[#58a700]">
+          +{activeAdminReward.amount}{' '}
+          {activeAdminReward.reward_type === 'xp'
+            ? 'Diamond / EXP'
+            : activeAdminReward.reward_type === 'energy'
+              ? 'Batre Energi'
+              : activeAdminReward.reward_type === 'hearts'
+                ? 'Nyawa'
+                : 'Streak Hari'}
+        </div>
+        <button
+          type="button"
+          onclick={() => void handleClaimActiveAdminReward()}
+          class="duo-btn duo-green w-full py-3 text-sm"
+        >
+          Klaim Hadiah!
         </button>
       </div>
     </div>

@@ -141,6 +141,9 @@ func main() {
 	// 9. Sinkronisasi Workspace & Progress Akun ke MySQL
 	registerWorkspaceRoutes(mux)
 
+	// 10. Pengaturan Random Reward & Katalog Achievement Admin
+	registerRewardsAndAwardsRoutes(mux)
+
 	server := &http.Server{
 		Addr:         ":" + port,
 		Handler:      mux,

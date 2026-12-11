@@ -18,6 +18,7 @@
   } from '../admin';
   import type { ExCodeProject } from '../types';
   import AdminQuestionManager from './AdminQuestionManager.svelte';
+  import AdminRewardsAwardsManager from './AdminRewardsAwardsManager.svelte';
 
   interface Props {
     projects: ExCodeProject[];
@@ -30,6 +31,7 @@
     currentUserStreak?: number;
     supportedLanguageCount: number;
     onQuestionsChanged?: () => void;
+    onAwardsChanged?: () => void;
   }
 
   let {
@@ -42,7 +44,8 @@
     currentUserXp = 0,
     currentUserStreak = 0,
     supportedLanguageCount,
-    onQuestionsChanged
+    onQuestionsChanged,
+    onAwardsChanged
   }: Props = $props();
 
   let overview = $state<AdminOverview | null>(null);
@@ -610,6 +613,15 @@
     {currentUserEmail}
     {currentGithubLogin}
     {onQuestionsChanged}
+    onAudit={recordAudit}
+  />
+
+  <!-- Setting Reward Acak & Katalog Achievement -->
+  <AdminRewardsAwardsManager
+    {users}
+    {currentUserEmail}
+    {currentGithubLogin}
+    {onAwardsChanged}
     onAudit={recordAudit}
   />
 

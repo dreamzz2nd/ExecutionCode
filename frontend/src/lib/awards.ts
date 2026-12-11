@@ -227,3 +227,87 @@ export function evaluateUserAwards(
       };
     });
 }
+
+export function saveAdminAwardCatalog(list: AdminAwardDefinition[]): void {
+  try {
+    localStorage.setItem(ADMIN_AWARDS_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function syncAdminAwardsFromServer(): Promise<AdminAwardDefinition[]> {
+  const local = loadAdminAwardCatalog();
+  const merged = new Map<string, AdminAwardDefinition>();
+  for (const a of DEFAULT_ADMIN_AWARDS) {
+    merged.set(a.id, a);
+  }
+  for (const a of local) {
+    merged.set(a.id, a);
+  }
+
+  try {
+    const res = await fetch('/api/awards');
+    const json = await res.json().catch(() => null);
+    if (res.ok && json?.success && Array.isArray(json.data)) {
+      for (const srv of json.data as AdminAwardDefinition[]) {
+        if (srv && srv.id && srv.title) {
+          merged.set(srv.id, srv);
+        }
+      }
+    }
+  } catch {
+    // ignore offline error
+  }
+
+  const list = Array.from(merged.values());
+  saveAdminAwardCatalog(list);
+  return list;
+}
+
+export async function upsertAdminAwardOnServer(params: {
+  award: AdminAwardDefinition;
+  adminEmail?: string | null;
+  adminGithubLogin?: string | null;
+}): Promise<AdminAwardDefinition[]> {
+  const current = loadAdminAwardCatalog();
+  const next = [params.award, ...current.filter((a) => a.id !== params.award.id)];
+  saveAdminAwardCatalog(next);
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (params.adminEmail) headers['X-Admin-Email'] = params.adminEmail;
+  if (params.adminGithubLogin) headers['X-Admin-Github'] = params.adminGithubLogin;
+
+  const res = await fetch('/api/admin/awards', {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: JSON.stringify(params.award)
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json?.success) {
+    throw new Error(json?.message || 'Gagal menyimpan achievement ke server.');
+  }
+  return next;
+}
+
+export async function deleteAdminAwardOnServer(params: {
+  awardId: string;
+  adminEmail?: string | null;
+  adminGithubLogin?: string | null;
+}): Promise<AdminAwardDefinition[]> {
+  const next = loadAdminAwardCatalog().filter((a) => a.id !== params.awardId);
+  saveAdminAwardCatalog(next);
+
+  const headers: Record<string, string> = {};
+  if (params.adminEmail) headers['X-Admin-Email'] = params.adminEmail;
+  if (params.adminGithubLogin) headers['X-Admin-Github'] = params.adminGithubLogin;
+
+  await fetch(`/api/admin/awards?id=${encodeURIComponent(params.awardId)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+    headers
+  }).catch(() => {});
+
+  return next;
+}

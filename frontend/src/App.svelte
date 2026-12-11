@@ -2502,6 +2502,18 @@
     }}
     onOpenPreferredLanguage={handleOpenPreferredLanguage}
     onClaimUnitChest={handleClaimUnitChest}
+    onClaimAdminReward={(grant) => {
+      if (grant.reward_type === 'xp') {
+        xp += grant.amount;
+        addWeeklyXp(grant.amount);
+      } else if (grant.reward_type === 'energy') {
+        energy += grant.amount;
+      } else if (grant.reward_type === 'hearts') {
+        hearts += grant.amount;
+      } else if (grant.reward_type === 'streak') {
+        streak += grant.amount;
+      }
+    }}
   />
 {:else}
   <div class="h-screen flex flex-col justify-between bg-[#f8fafc] text-[#3c3c3c] overflow-hidden {isResizingConsole ? 'select-none' : ''}">

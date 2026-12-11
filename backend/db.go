@@ -51,6 +51,7 @@ func initMySQL() {
 	mysqlDB = db
 	log.Println("[MySQL] Terhubung & auto-migrate berhasil!")
 	hydrateAllFromMySQL()
+	hydrateRewardsAndAwardsFromMySQL()
 }
 
 func migrateMySQLTables(db *sql.DB) error {
@@ -107,6 +108,47 @@ func migrateMySQLTables(db *sql.DB) error {
 		`CREATE TABLE IF NOT EXISTS excode_user_workspaces (
 			account_scope VARCHAR(160) PRIMARY KEY,
 			payload_json LONGTEXT NOT NULL,
+			updated_at BIGINT NOT NULL
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+		`CREATE TABLE IF NOT EXISTS excode_reward_pool (
+			id VARCHAR(128) PRIMARY KEY,
+			title VARCHAR(150) NOT NULL,
+			description TEXT,
+			reward_type VARCHAR(24) NOT NULL DEFAULT 'xp',
+			amount INT NOT NULL DEFAULT 10,
+			weight INT NOT NULL DEFAULT 1,
+			is_active BOOLEAN DEFAULT TRUE,
+			created_by VARCHAR(150) DEFAULT '',
+			updated_at BIGINT NOT NULL
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+		`CREATE TABLE IF NOT EXISTS excode_user_rewards (
+			id VARCHAR(128) PRIMARY KEY,
+			user_id VARCHAR(128) NOT NULL,
+			reward_id VARCHAR(128) NOT NULL,
+			title VARCHAR(150) NOT NULL,
+			description TEXT,
+			reward_type VARCHAR(24) NOT NULL DEFAULT 'xp',
+			amount INT NOT NULL DEFAULT 10,
+			granted_by VARCHAR(150) DEFAULT '',
+			claimed BOOLEAN DEFAULT FALSE,
+			created_at BIGINT NOT NULL,
+			claimed_at BIGINT DEFAULT 0,
+			INDEX idx_user_claimed (user_id, claimed)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+		`CREATE TABLE IF NOT EXISTS excode_awards_catalog (
+			id VARCHAR(128) PRIMARY KEY,
+			title VARCHAR(150) NOT NULL,
+			summary TEXT NOT NULL,
+			steps_json LONGTEXT,
+			icon VARCHAR(40) DEFAULT 'trophy',
+			category VARCHAR(40) DEFAULT 'Pembelajaran',
+			metric VARCHAR(40) DEFAULT 'completedLessons',
+			target INT NOT NULL DEFAULT 1,
+			is_active BOOLEAN DEFAULT TRUE,
+			created_by VARCHAR(150) DEFAULT '',
 			updated_at BIGINT NOT NULL
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 	}

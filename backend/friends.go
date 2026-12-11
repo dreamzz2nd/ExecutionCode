@@ -480,8 +480,7 @@ func handleFriendsHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	nowMs := time.Now().UnixMilli()
-	friendsStore.Lock()
-	friendsStore.directory[userID] = FriendProfile{
+	profile := FriendProfile{
 		ID:                userID,
 		Username:          username,
 		DisplayName:       displayName,
@@ -496,7 +495,10 @@ func handleFriendsHeartbeat(w http.ResponseWriter, r *http.Request) {
 		ProfileTheme:      req.ProfileTheme,
 		Stats:             req.Stats,
 	}
+	friendsStore.Lock()
+	friendsStore.directory[userID] = profile
 	friendsStore.Unlock()
+	go dbUpsertUser(profile)
 
 	sendJSON(w, http.StatusOK, Response{
 		Success: true,
@@ -534,9 +536,11 @@ func handleFriendsAdd(w http.ResponseWriter, r *http.Request) {
 
 	if req.FromProfile != nil && strings.TrimSpace(req.FromProfile.ID) != "" {
 		friendsStore.directory[req.FromProfile.ID] = *req.FromProfile
+		go dbUpsertUser(*req.FromProfile)
 	}
 	if req.TargetProfile != nil && strings.TrimSpace(req.TargetProfile.ID) != "" {
 		friendsStore.directory[req.TargetProfile.ID] = *req.TargetProfile
+		go dbUpsertUser(*req.TargetProfile)
 	}
 
 	var matched *FriendProfile
@@ -570,6 +574,7 @@ func handleFriendsAdd(w http.ResponseWriter, r *http.Request) {
 			existing.Status = "accepted"
 			existing.UpdatedAt = nowMs
 			friendsStore.friendships[pairID] = existing
+			go dbUpsertFriendship(existing)
 		}
 		sendJSON(w, http.StatusOK, Response{
 			Success: true,
@@ -591,6 +596,7 @@ func handleFriendsAdd(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt:  nowMs,
 	}
 	friendsStore.friendships[pairID] = rec
+	go dbUpsertFriendship(rec)
 
 	var senderProfile *FriendProfile
 	if sp, ok := friendsStore.directory[userID]; ok {
@@ -685,11 +691,13 @@ func handleFriendsRespond(w http.ResponseWriter, r *http.Request) {
 		rec.Status = "accepted"
 		rec.UpdatedAt = time.Now().UnixMilli()
 		friendsStore.friendships[resolvedKey] = rec
+		go dbUpsertFriendship(rec)
 		go pushFriendsSSE(rec.FromUserID, map[string]any{"type": "friends_update", "action": "accept", "pair_id": resolvedKey})
 		go pushFriendsSSE(rec.ToUserID, map[string]any{"type": "friends_update", "action": "accept", "pair_id": resolvedKey})
 		sendJSON(w, http.StatusOK, Response{Success: true, Message: "Permintaan pertemanan diterima", Data: map[string]any{"friendship": rec}})
 	case "reject", "remove":
 		delete(friendsStore.friendships, resolvedKey)
+		go dbDeleteFriendship(resolvedKey)
 		go pushFriendsSSE(rec.FromUserID, map[string]any{"type": "friends_update", "action": action, "pair_id": resolvedKey})
 		go pushFriendsSSE(rec.ToUserID, map[string]any{"type": "friends_update", "action": action, "pair_id": resolvedKey})
 		sendJSON(w, http.StatusOK, Response{Success: true, Message: "Pertemanan dihapus"})
@@ -759,6 +767,7 @@ func handleFriendsMessages(w http.ResponseWriter, r *http.Request) {
 			friendsStore.messages[key] = friendsStore.messages[key][len(friendsStore.messages[key])-200:]
 		}
 		friendsStore.Unlock()
+		go dbInsertMessage(key, msg)
 
 		go pushFriendsSSE(receiverID, map[string]any{"type": "private_message", "sender_id": senderID, "message": msg})
 		go pushFriendsSSE(senderID, map[string]any{"type": "private_message", "sender_id": senderID, "message": msg})

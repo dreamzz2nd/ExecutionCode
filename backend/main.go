@@ -63,6 +63,7 @@ func sendJSON(w http.ResponseWriter, status int, payload Response) {
 
 func main() {
 	loadDotEnvIfPresent(".env", "backend/.env")
+	initMySQL()
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
@@ -136,6 +137,9 @@ func main() {
 	registerSubscriptionRoutes(mux)
 	// 8. Manajemen Soal Kurikulum Custom oleh Admin
 	registerCurriculumRoutes(mux)
+
+	// 9. Sinkronisasi Workspace & Progress Akun ke MySQL
+	registerWorkspaceRoutes(mux)
 
 	server := &http.Server{
 		Addr:         ":" + port,

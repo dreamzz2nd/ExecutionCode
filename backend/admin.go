@@ -173,6 +173,7 @@ func handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 			"admin_emails":            adminEmails,
 			"admin_github_logins":     adminLogins,
 			"ai_metrics":              getGeminiMetricsSnapshot(),
+			"mysql_connected":         mysqlDB != nil,
 		},
 	})
 }
@@ -349,6 +350,7 @@ func handleAdminUserUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	adminOverrides.Unlock()
+	go dbUpdateUserAccess(cleanID, req.Role, req.Active)
 
 	sendJSON(w, http.StatusOK, Response{
 		Success: true,

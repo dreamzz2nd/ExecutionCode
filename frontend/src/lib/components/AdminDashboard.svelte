@@ -629,6 +629,12 @@
           </span>
         </div>
         <div class="flex items-center justify-between py-1.5 border-b border-gray-100">
+          <span class="text-gray-500">Database MySQL</span>
+          <span class={overview?.mysql_connected ? 'text-emerald-600 font-black' : 'text-amber-600 font-black'}>
+            {overview ? (overview.mysql_connected ? 'Terhubung' : 'Mode In-Memory') : '-'}
+          </span>
+        </div>
+        <div class="flex items-center justify-between py-1.5 border-b border-gray-100">
           <span class="text-gray-500">Uptime Server</span>
           <span class="text-gray-800 font-black">{overview?.server_uptime ?? '-'}</span>
         </div>

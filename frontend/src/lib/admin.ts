@@ -49,6 +49,7 @@ export interface AdminOverview {
   admin_emails: string[];
   admin_github_logins: string[];
   ai_metrics?: AiMetricsSnapshot;
+  mysql_connected?: boolean;
 }
 
 export interface AdminUserEntry {

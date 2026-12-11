@@ -172,6 +172,7 @@ func handleAdminCurriculumQuestions(w http.ResponseWriter, r *http.Request) {
 		customCurriculumStore.questions[req.ID] = req
 		persistCustomQuestionsLocked()
 		customCurriculumStore.Unlock()
+		go dbUpsertCustomQuestion(req)
 
 		sendJSON(w, http.StatusOK, Response{
 			Success: true,
@@ -198,6 +199,7 @@ func handleAdminCurriculumQuestions(w http.ResponseWriter, r *http.Request) {
 		delete(customCurriculumStore.questions, id)
 		persistCustomQuestionsLocked()
 		customCurriculumStore.Unlock()
+		go dbDeleteCustomQuestion(id)
 
 		sendJSON(w, http.StatusOK, Response{
 			Success: true,

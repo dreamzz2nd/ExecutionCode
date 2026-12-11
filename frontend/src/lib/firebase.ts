@@ -156,28 +156,44 @@ export async function loadAccountWorkspaceFromCloud(uid: string): Promise<{
   gamification?: Record<string, any>;
 } | null> {
   if (!uid) return null;
-  try {
-    const ref = doc(db, 'excode_workspaces', uid);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return null;
-    const data = snap.data();
-    const hasProjects = Array.isArray(data?.projects);
-    const hasOnboarding = data?.onboardingProfile && typeof data.onboardingProfile === 'object';
-    const hasProgress = data?.learningProgress && typeof data.learningProgress === 'object';
-    const hasGamification = data?.gamification && typeof data.gamification === 'object';
-    if (hasProjects || hasOnboarding || hasProgress || hasGamification) {
-      return {
-        projects: hasProjects ? data.projects : [],
-        aiAnalyses: data.aiAnalyses && typeof data.aiAnalyses === 'object' ? data.aiAnalyses : undefined,
-        onboardingProfile: hasOnboarding ? data.onboardingProfile : undefined,
-        learningProgress: hasProgress ? data.learningProgress : undefined,
-        gamification: hasGamification ? data.gamification : undefined
-      };
+  const scope = `uid:${uid}`;
+
+  const mysqlPromise = fetch(`/api/account/workspace?scope=${encodeURIComponent(scope)}`)
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const json = await res.json().catch(() => null);
+      return json?.success && json.data && typeof json.data === 'object' ? json.data : null;
+    })
+    .catch(() => null);
+
+  const cloudPromise = (async () => {
+    try {
+      const ref = doc(db, 'excode_workspaces', uid);
+      const snap = await getDoc(ref);
+      return snap.exists() ? snap.data() : null;
+    } catch {
+      return null;
     }
-    return null;
-  } catch {
-    return null;
+  })();
+
+  const [mysqlData, cloudData] = await Promise.all([mysqlPromise, cloudPromise]);
+  const data = mysqlData || cloudData;
+  if (!data) return null;
+
+  const hasProjects = Array.isArray(data?.projects);
+  const hasOnboarding = data?.onboardingProfile && typeof data.onboardingProfile === 'object';
+  const hasProgress = data?.learningProgress && typeof data.learningProgress === 'object';
+  const hasGamification = data?.gamification && typeof data.gamification === 'object';
+  if (hasProjects || hasOnboarding || hasProgress || hasGamification) {
+    return {
+      projects: hasProjects ? data.projects : [],
+      aiAnalyses: data.aiAnalyses && typeof data.aiAnalyses === 'object' ? data.aiAnalyses : undefined,
+      onboardingProfile: hasOnboarding ? data.onboardingProfile : undefined,
+      learningProgress: hasProgress ? data.learningProgress : undefined,
+      gamification: hasGamification ? data.gamification : undefined
+    };
   }
+  return null;
 }
 
 export async function saveAccountWorkspaceToCloud(
@@ -207,7 +223,14 @@ export async function saveAccountWorkspaceToCloud(
     if (gamification && typeof gamification === 'object') {
       payload.gamification = gamification;
     }
-    await setDoc(ref, payload, { merge: true });
+    await Promise.allSettled([
+      setDoc(ref, payload, { merge: true }),
+      fetch('/api/account/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: `uid:${uid}`, payload })
+      })
+    ]);
   } catch {
     // Abaikan diam-diam jika Firestore belum diaktifkan atau offline
   }

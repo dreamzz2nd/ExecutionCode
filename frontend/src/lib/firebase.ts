@@ -223,13 +223,39 @@ export async function saveAccountWorkspaceToCloud(
     if (gamification && typeof gamification === 'object') {
       payload.gamification = gamification;
     }
-    await Promise.allSettled([
-      setDoc(ref, payload, { merge: true }),
-      fetch('/api/account/workspace', {
+    const syncToMySQL = async () => {
+      const bodyStr = JSON.stringify({ scope: `uid:${uid}`, payload });
+      const res = await fetch('/api/account/workspace', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope: `uid:${uid}`, payload })
-      })
+        body: bodyStr
+      });
+      // Jika Nginx menolak karena ukuran > 1MB (HTTP 413), kirim versi ringkas agar tetap tersimpan di MySQL
+      if (res.status === 413) {
+        const trimmedProjects = compactProjects.slice(0, 10).map((p: any) => ({
+          ...p,
+          nodes: Array.isArray(p.nodes)
+            ? p.nodes.map((n: any) =>
+                n?.type === 'file' && typeof n.content === 'string' && n.content.length > 20000
+                  ? { ...n, content: n.content.slice(0, 20000) }
+                  : n
+              )
+            : []
+        }));
+        await fetch('/api/account/workspace', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            scope: `uid:${uid}`,
+            payload: { ...payload, projects: trimmedProjects }
+          })
+        });
+      }
+    };
+
+    await Promise.allSettled([
+      setDoc(ref, payload, { merge: true }),
+      syncToMySQL()
     ]);
   } catch {
     // Abaikan diam-diam jika Firestore belum diaktifkan atau offline

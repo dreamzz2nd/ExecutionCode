@@ -366,7 +366,7 @@ func handleAccountWorkspace(w http.ResponseWriter, r *http.Request) {
 			Scope   string         `json:"scope"`
 			Payload map[string]any `json:"payload"`
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 4*1024*1024)).Decode(&req); err != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024*1024)).Decode(&req); err != nil {
 			sendJSON(w, http.StatusBadRequest, Response{Success: false, Message: "Payload JSON tidak valid"})
 			return
 		}

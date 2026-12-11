@@ -1,4 +1,5 @@
 <script lang="ts">
+  import momoImg from '../../assets/momo.png';
   import TechIcon from './TechIcon.svelte';
   import UserAvatar from './UserAvatar.svelte';
   import { detectLanguageFromFileName, type LanguageId } from '../languages';
@@ -720,3 +721,33 @@
     </div>
   {/if}
 </div>
+
+{#if importingRemoteRepo}
+  <div class="fixed inset-0 z-50 bg-white/95 backdrop-blur-xs flex items-center justify-center p-6">
+    <div class="duo-card max-w-md w-full p-6 bg-white text-center space-y-4">
+      <div class="w-20 h-20 mx-auto rounded-3xl bg-amber-50 border-2 border-amber-200 border-b-4 flex items-center justify-center p-2 animate-bounce">
+        <img src={momoImg} alt="Momo mengimpor repo" class="w-full h-full object-contain select-none" />
+      </div>
+
+      <div class="space-y-1">
+        <p class="text-[11px] font-black uppercase tracking-wider text-[#1899d6]">
+          Mengimpor Repository GitHub
+        </p>
+        <h2 class="text-lg font-black text-gray-800 truncate">
+          {importingRemoteRepo}
+        </h2>
+        <p class="text-xs font-bold text-gray-500">
+          Sedang mengunduh file kode dari GitHub sebelum membedah dengan AI...
+        </p>
+      </div>
+
+      <div class="w-full h-3 bg-gray-200 rounded-full overflow-hidden">
+        <div class="h-full w-2/3 bg-[#1cb0f6] rounded-full animate-pulse"></div>
+      </div>
+
+      <p class="text-[11px] font-bold text-gray-400">
+        Mohon tunggu sebentar, jangan tutup halaman ini...
+      </p>
+    </div>
+  </div>
+{/if}

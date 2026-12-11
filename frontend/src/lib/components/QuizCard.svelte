@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FlatIcon from './FlatIcon.svelte';
   import type { QuizChallenge } from '../types';
 
   interface Props {
@@ -11,7 +12,10 @@
 
 <div class="duo-card p-5 border-[#84d8ff] bg-[#f0faff] animate-pop shadow-sm">
   <div class="flex items-center gap-2 text-sky-600 font-black text-xs uppercase tracking-wider mb-1">
-    <span>⚡ TANTANGAN TEBAK VARIABEL!</span>
+    <span class="inline-flex items-center gap-1.5">
+      <FlatIcon name="bolt" sizeClass="w-4 h-4 text-amber-500" />
+      <span>TANTANGAN TEBAK VARIABEL!</span>
+    </span>
   </div>
   <h3 class="text-base sm:text-lg font-black text-gray-800 mb-4">
     {challenge.question}

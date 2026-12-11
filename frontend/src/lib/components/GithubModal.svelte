@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FlatIcon from './FlatIcon.svelte';
   import { DEMO_REPOS } from '../data';
   import {
     fetchMyRepos,
@@ -253,7 +254,10 @@
       {:else}
         <div class="bg-slate-900 text-white rounded-xl p-4 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <p class="font-black text-sm">🔐 Login dengan Akun GitHub</p>
+            <p class="font-black text-sm inline-flex items-center gap-1.5">
+              <FlatIcon name="lock" sizeClass="w-4 h-4 text-sky-400" />
+              <span>Login dengan Akun GitHub</span>
+            </p>
             <p class="text-xs text-slate-300 font-bold mt-0.5">Otomatis impor semua repositori Public & Private kamu tanpa perlu copy-paste token.</p>
           </div>
           <button
@@ -304,9 +308,12 @@
 
       <!-- Tombol Cepat Demo Repo -->
       <div class="bg-amber-50 border-2 border-amber-200 rounded-xl p-2.5 mb-3 flex items-center justify-between gap-2">
-        <div class="text-xs">
-          <span class="font-black text-amber-800">🌟 Mau coba contoh cepat?</span>
-          <span class="text-amber-700 font-bold ml-1">Gunakan simulasi Demo Repo siap pakai.</span>
+        <div class="text-xs flex flex-wrap items-center gap-1">
+          <span class="font-black text-amber-800 inline-flex items-center gap-1">
+            <FlatIcon name="spark" sizeClass="w-3.5 h-3.5 text-amber-500" />
+            <span>Mau coba contoh cepat?</span>
+          </span>
+          <span class="text-amber-700 font-bold">Gunakan simulasi Demo Repo siap pakai.</span>
         </div>
         <button onclick={loadDemoPresets} class="duo-btn duo-outline px-3 py-1 text-xs whitespace-nowrap bg-white">
           Pakai Demo Repo
@@ -315,8 +322,9 @@
 
       <!-- Pesan Error Auth / API -->
       {#if authError || errorMessage}
-        <div class="bg-red-50 text-red-600 text-xs font-bold p-3 rounded-xl border border-red-200 mb-3">
-          ❌ {errorMessage || authError}
+        <div class="bg-red-50 text-red-600 text-xs font-bold p-3 rounded-xl border border-red-200 mb-3 flex items-center gap-2">
+          <FlatIcon name="x-circle" sizeClass="w-4 h-4 text-red-500 shrink-0" />
+          <span>{errorMessage || authError}</span>
         </div>
       {/if}
 
@@ -327,7 +335,10 @@
         <div class="space-y-2">
           <span class="text-xs font-black text-gray-400 uppercase tracking-wider block">Daftar Repositori ({filteredRepos.length})</span>
           {#if isLoadingRepos}
-            <p class="text-xs font-bold text-sky-500 py-6 text-center animate-pulse">⏳ Mengambil repositori dari GitHub...</p>
+            <p class="text-xs font-bold text-sky-500 py-6 text-center animate-pulse flex items-center justify-center gap-1.5">
+              <FlatIcon name="clock" sizeClass="w-4 h-4" />
+              <span>Mengambil repositori dari GitHub...</span>
+            </p>
           {:else if filteredRepos.length === 0}
             <p class="text-xs text-gray-400 font-bold py-8 text-center">Tidak ada repositori yang cocok.</p>
           {:else}
@@ -338,11 +349,15 @@
                 class="duo-btn duo-outline w-full p-3 text-left flex flex-col items-start gap-1 normal-case {isSelected ? 'selected' : ''}"
               >
                 <div class="flex items-center justify-between gap-2 w-full">
-                  <span class="font-black text-sm text-sky-600 truncate">📁 {repo.name}</span>
+                  <span class="font-black text-sm text-sky-600 truncate inline-flex items-center gap-1.5">
+                    <FlatIcon name="folder" sizeClass="w-4 h-4 text-amber-500" />
+                    <span class="truncate">{repo.name}</span>
+                  </span>
                   <div class="flex items-center gap-1 shrink-0">
                     {#if !repo.isDemo}
-                      <span class="text-[10px] font-black px-2 py-0.5 rounded-full {repo.private ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}">
-                        {repo.private ? '🔒 Private' : '🌐 Public'}
+                      <span class="text-[10px] font-black px-2 py-0.5 rounded-full inline-flex items-center gap-1 {repo.private ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}">
+                        <FlatIcon name={repo.private ? 'lock' : 'globe'} sizeClass="w-3 h-3" />
+                        <span>{repo.private ? 'Private' : 'Public'}</span>
                       </span>
                     {/if}
                     <span class="text-[10px] font-black bg-gray-100 px-2 py-0.5 rounded-full text-gray-600">{repo.language || 'Code'}</span>
@@ -358,7 +373,10 @@
         <div class="space-y-2 border-l-2 border-gray-100 pl-3">
           <span class="text-xs font-black text-gray-400 uppercase tracking-wider block">Pilih File untuk Dibedah</span>
           {#if isLoadingFiles}
-            <p class="text-xs font-bold text-sky-500 py-6 text-center animate-pulse">🔍 Memindai isi file...</p>
+            <p class="text-xs font-bold text-sky-500 py-6 text-center animate-pulse flex items-center justify-center gap-1.5">
+              <FlatIcon name="search" sizeClass="w-4 h-4" />
+              <span>Memindai isi file...</span>
+            </p>
           {:else if !selectedRepo}
             <p class="text-xs text-gray-400 font-bold py-8 text-center">Pilih repositori di sebelah kiri dulu ya!</p>
           {:else if repoFiles.length === 0}
@@ -369,7 +387,7 @@
                 onclick={() => handleOpenFile(file.path, file.sampleKey)}
                 class="duo-btn duo-outline w-full p-2.5 text-left justify-start gap-2 text-xs normal-case hover:border-sky-400 hover:text-sky-600"
               >
-                <span>📄</span>
+                <FlatIcon name="file" sizeClass="w-4 h-4 text-gray-400" />
                 <span class="truncate font-bold">{file.path}</span>
               </button>
             {/each}

@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import UserAvatar from './UserAvatar.svelte';
   import TechIcon from './TechIcon.svelte';
+  import FlatIcon from './FlatIcon.svelte';
   import { getLanguageById, type LanguageId } from '../languages';
   import { computeUserAchievements } from '../achievements';
   import { getLanguageLabel } from '../onboarding';
@@ -610,7 +611,7 @@
       onclick={() => selectFriend(fp, 'chat')}
       class="duo-btn duo-blue px-4 py-2 text-xs gap-1.5"
     >
-      <span>💬</span>
+      <FlatIcon name="chat" sizeClass="w-3.5 h-3.5" />
       <span>Kirim Pesan</span>
     </button>
   </div>
@@ -620,8 +621,9 @@
     style="background: {fpTheme.cardSurfaceBg}; border-color: {fpTheme.cardBorderColor};"
   >
     <div class="h-24 sm:h-28 px-6 pt-4 flex items-start justify-between relative" style="background: {fpTheme.bannerGradient};">
-      <span class="px-2.5 py-1 rounded-full bg-black/20 text-white text-[10px] font-black uppercase tracking-wider">
-        🎨 {getThemePresetName(fpTheme.theme)}
+      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/20 text-white text-[10px] font-black uppercase tracking-wider">
+        <FlatIcon name="palette" sizeClass="w-3 h-3" />
+        <span>{getThemePresetName(fpTheme.theme)}</span>
       </span>
       <span class="px-2.5 py-1 rounded-full text-[10px] font-black uppercase {fp.status === 'online' ? 'bg-white/95 text-[#58a700]' : 'bg-black/30 text-white'}">
         ● {fp.status === 'online' ? 'Online' : formatLastSeen(fp.lastActiveAt, fp.status)}
@@ -655,7 +657,10 @@
       <!-- Statistik Utama Pengguna -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div class="p-3.5 rounded-2xl border-2 border-orange-200 bg-white text-center">
-          <p class="text-xl font-black text-orange-500">🔥 {fpDisplayedStreak} Hari</p>
+          <p class="text-xl font-black text-orange-500 inline-flex items-center justify-center gap-1.5">
+            <FlatIcon name="flame" sizeClass="w-5 h-5" />
+            <span>{fpDisplayedStreak} Hari</span>
+          </p>
           <p class="text-[11px] font-bold text-gray-400 mt-0.5">Streak Pengguna</p>
         </div>
         <div class="p-3.5 rounded-2xl border-2 border-emerald-200 bg-white text-center">
@@ -663,7 +668,10 @@
           <p class="text-[11px] font-bold text-gray-400 mt-0.5">Total Pelajaran</p>
         </div>
         <div class="p-3.5 rounded-2xl border-2 border-sky-200 bg-white text-center">
-          <p class="text-xl font-black text-[#1899d6]">💎 {fp.stats.xp}</p>
+          <p class="text-xl font-black text-[#1899d6] inline-flex items-center justify-center gap-1.5">
+            <FlatIcon name="diamond" sizeClass="w-5 h-5" />
+            <span>{fp.stats.xp}</span>
+          </p>
           <p class="text-[11px] font-bold text-gray-400 mt-0.5">Diamond / EXP</p>
         </div>
         <div class="p-3.5 rounded-2xl border-2 border-purple-200 bg-white text-center">
@@ -723,8 +731,8 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {#each fpAchievements as ach}
             <div class="p-3 rounded-2xl border-2 flex items-center gap-3 {ach.unlocked ? 'border-[#58cc02] bg-[#f7ffe5]' : 'border-gray-200 bg-gray-50 opacity-75'}">
-              <div class="w-10 h-10 rounded-xl flex items-center justify-center text-lg shrink-0 {ach.unlocked ? 'bg-[#58cc02]/15' : 'bg-gray-200 grayscale'}">
-                {ach.icon}
+              <div class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 {ach.unlocked ? 'bg-[#58cc02]/15 text-[#58a700]' : 'bg-gray-200 text-gray-400'}">
+                <FlatIcon name={ach.icon} sizeClass="w-5 h-5" />
               </div>
               <div class="min-w-0 flex-1">
                 <div class="flex items-center justify-between gap-1">
@@ -790,7 +798,7 @@
               <span class="relative inline-flex rounded-full h-3 w-3 bg-rose-500 border border-white"></span>
             </span>
           {/if}
-          <span>📩</span>
+          <FlatIcon name="inbox" sizeClass="w-4 h-4 text-gray-600" />
           <span>Cek Request</span>
           {#if incomingRequests.length > 0}
             <span class="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black leading-none">
@@ -1163,9 +1171,10 @@
                     e.stopPropagation();
                     openMiniProfile(friend);
                   }}
-                  class="flex-1 py-1 rounded-xl text-[11px] font-black transition-colors cursor-pointer bg-gray-100 text-gray-700 hover:bg-gray-200"
+                  class="flex-1 py-1 rounded-xl text-[11px] font-black transition-colors cursor-pointer bg-gray-100 text-gray-700 hover:bg-gray-200 inline-flex items-center justify-center gap-1"
                 >
-                  👤 Profil Singkat
+                  <FlatIcon name="user" sizeClass="w-3 h-3" />
+                  <span>Profil Singkat</span>
                 </button>
                 <button
                   type="button"
@@ -1173,11 +1182,12 @@
                     e.stopPropagation();
                     selectFriend(friend, 'chat');
                   }}
-                  class="flex-1 py-1 rounded-xl text-[11px] font-black transition-colors cursor-pointer {isSelected && detailTab === 'chat'
+                  class="flex-1 py-1 rounded-xl text-[11px] font-black transition-colors cursor-pointer inline-flex items-center justify-center gap-1 {isSelected && detailTab === 'chat'
                     ? 'bg-[#1cb0f6] text-white'
                     : 'bg-sky-50 text-[#1899d6] hover:bg-sky-100'}"
                 >
-                  💬 Pesan
+                  <FlatIcon name="chat" sizeClass="w-3 h-3" />
+                  <span>Pesan</span>
                 </button>
               </div>
             </div>
@@ -1303,9 +1313,10 @@
               <button
                 type="submit"
                 disabled={!draftMessage.trim()}
-                class="duo-btn duo-blue px-4 py-2.5 text-xs shrink-0"
+                class="duo-btn duo-blue px-4 py-2.5 text-xs gap-1.5 shrink-0"
               >
-                Kirim ➤
+                <span>Kirim</span>
+                <FlatIcon name="send" sizeClass="w-3.5 h-3.5" />
               </button>
             </form>
           </div>
@@ -1376,8 +1387,9 @@
               {#if selectedFriend.badges.length > 0}
                 <div class="flex flex-wrap gap-2">
                   {#each selectedFriend.badges as badge}
-                    <span class="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 text-xs font-black">
-                      🏅 {badge}
+                    <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 text-xs font-black">
+                      <FlatIcon name="medal" sizeClass="w-3.5 h-3.5 text-amber-500" />
+                      <span>{badge}</span>
                     </span>
                   {/each}
                 </div>
@@ -1464,8 +1476,9 @@
           <p class="text-[11px] font-black uppercase tracking-wider text-white/95 drop-shadow-2xs">
             {mp.stats.rankTitle}
           </p>
-          <span class="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-black text-white">
-            🎨 {getThemePresetName(mpTheme.theme)}
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-black text-white">
+            <FlatIcon name="palette" sizeClass="w-3 h-3" />
+            <span>{getThemePresetName(mpTheme.theme)}</span>
           </span>
         </div>
       </div>
@@ -1524,7 +1537,7 @@
             onclick={() => openFriendFullProfile(mp)}
             class="duo-btn duo-green py-2.5 text-xs gap-1.5"
           >
-            <span>📊</span>
+            <FlatIcon name="chart" sizeClass="w-3.5 h-3.5" />
             <span>Detail</span>
           </button>
           <button
@@ -1532,7 +1545,7 @@
             onclick={() => selectFriend(mp, 'chat')}
             class="duo-btn duo-blue py-2.5 text-xs gap-1.5"
           >
-            <span>💬</span>
+            <FlatIcon name="chat" sizeClass="w-3.5 h-3.5" />
             <span>Pesan</span>
           </button>
         </div>

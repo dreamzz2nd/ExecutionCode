@@ -1,6 +1,8 @@
+import type { FlatIconName } from './components/FlatIcon.svelte';
+
 export interface ProfileAchievement {
   id: string;
-  icon: string;
+  icon: FlatIconName;
   title: string;
   description: string;
   unlocked: boolean;
@@ -18,7 +20,7 @@ export function computeUserAchievements(stats: {
   return [
     {
       id: 'ach-first-lesson',
-      icon: '🎯',
+      icon: 'target',
       title: 'Langkah Pertama',
       description: 'Selesaikan minimal 1 pelajaran di menu Pembelajaran.',
       unlocked: completedLessons >= 1,
@@ -26,7 +28,7 @@ export function computeUserAchievements(stats: {
     },
     {
       id: 'ach-explorer',
-      icon: '📚',
+      icon: 'book',
       title: 'Penjelajah Kode',
       description: 'Tuntaskan 5 pelajaran pembelajaran.',
       unlocked: completedLessons >= 5,
@@ -34,7 +36,7 @@ export function computeUserAchievements(stats: {
     },
     {
       id: 'ach-sharpshooter',
-      icon: '⚡',
+      icon: 'bolt',
       title: 'Penembak Jitu Kuis',
       description: 'Jawab 10 pertanyaan kuis dengan benar.',
       unlocked: correctQuizzes >= 10,
@@ -42,7 +44,7 @@ export function computeUserAchievements(stats: {
     },
     {
       id: 'ach-streak-3',
-      icon: '🔥',
+      icon: 'flame',
       title: 'Konsisten 3 Hari',
       description: 'Belajar berturut-turut selama 3 hari.',
       unlocked: streak >= 3,
@@ -50,7 +52,7 @@ export function computeUserAchievements(stats: {
     },
     {
       id: 'ach-gem-collector',
-      icon: '💎',
+      icon: 'diamond',
       title: 'Kolektor Diamond',
       description: 'Kumpulkan minimal 100 Diamond (EXP).',
       unlocked: xp >= 100,
@@ -58,7 +60,7 @@ export function computeUserAchievements(stats: {
     },
     {
       id: 'ach-github-user',
-      icon: '🐙',
+      icon: 'git',
       title: 'Kolaborator GitHub',
       description: 'Menghubungkan akun GitHub untuk bedah repository.',
       unlocked: hasGithub,

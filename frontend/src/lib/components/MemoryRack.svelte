@@ -1,4 +1,6 @@
 <script lang="ts">
+  import FlatIcon from './FlatIcon.svelte';
+
   interface Props {
     memory: Record<string, any>;
     lastChangedVar?: string;
@@ -12,7 +14,9 @@
 <div class="duo-card p-5 shadow-sm">
   <div class="flex items-center justify-between mb-4">
     <div class="flex items-center gap-2">
-      <span class="text-2xl">🗄️</span>
+      <span class="w-9 h-9 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+        <FlatIcon name="database" sizeClass="w-5 h-5" />
+      </span>
       <div>
         <h3 class="font-black text-gray-700 leading-tight">MEMORI GUDANG DATA</h3>
         <p class="text-xs text-gray-400 font-bold">Isi laci variabel saat ini (RAM)</p>
@@ -27,7 +31,9 @@
   <div class="grid grid-cols-2 gap-3 min-h-[140px] p-3 bg-amber-50/70 border-2 border-amber-200/80 rounded-2xl">
     {#if keys.length === 0}
       <div class="col-span-2 flex flex-col items-center justify-center text-gray-400 py-6 text-center select-none">
-        <span class="text-3xl mb-1">📦</span>
+        <span class="mb-2 text-amber-500">
+          <FlatIcon name="package" sizeClass="w-8 h-8" />
+        </span>
         <p class="text-xs font-bold">Gudang memori masih kosong.<br>Tekan "JALANKAN BARIS" di bawah!</p>
       </div>
     {:else}

@@ -529,3 +529,96 @@ export async function sendCloudChatMessage(message: CloudChatMessage): Promise<b
     return false;
   }
 }
+
+export interface CloudHyperFamilyRecord {
+  ownerId: string;
+  ownerName: string;
+  ownerUsername: string;
+  planId: string;
+  expiresAt: number;
+  memberIds: string[];
+  members: Array<{
+    id: string;
+    username: string;
+    displayName: string;
+    avatarUrl?: string;
+    addedAt: number;
+  }>;
+  updatedAt: number;
+}
+
+export async function upsertCloudHyperFamily(record: CloudHyperFamilyRecord): Promise<boolean> {
+  if (!record.ownerId) return false;
+  try {
+    const ref = doc(db, 'excode_hyper_family', record.ownerId);
+    await setDoc(ref, record, { merge: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchCloudHyperFamilyMembership(
+  userId: string
+): Promise<{ owned: CloudHyperFamilyRecord | null; memberOf: CloudHyperFamilyRecord | null } | null> {
+  if (!userId) return null;
+  try {
+    const now = Date.now();
+    const ownedSnap = await getDoc(doc(db, 'excode_hyper_family', userId));
+    const owned = ownedSnap.exists() ? (ownedSnap.data() as CloudHyperFamilyRecord) : null;
+
+    const q = query(
+      collection(db, 'excode_hyper_family'),
+      where('memberIds', 'array-contains', userId),
+      limit(10)
+    );
+    const memberSnap = await getDocs(q);
+    let memberOf: CloudHyperFamilyRecord | null = null;
+    memberSnap.forEach((d) => {
+      const rec = d.data() as CloudHyperFamilyRecord;
+      if (rec && rec.ownerId && rec.ownerId !== userId && rec.expiresAt > now) {
+        if (!memberOf || rec.expiresAt > memberOf.expiresAt) {
+          memberOf = rec;
+        }
+      }
+    });
+    return { owned, memberOf };
+  } catch {
+    return null;
+  }
+}
+
+export function subscribeCloudHyperFamilyMembership(
+  userId: string,
+  onChange: (memberOf: CloudHyperFamilyRecord | null) => void
+): () => void {
+  if (!userId) return () => {};
+  try {
+    const q = query(
+      collection(db, 'excode_hyper_family'),
+      where('memberIds', 'array-contains', userId),
+      limit(10)
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        const now = Date.now();
+        let active: CloudHyperFamilyRecord | null = null;
+        snap.forEach((d) => {
+          const rec = d.data() as CloudHyperFamilyRecord;
+          if (rec && rec.ownerId && rec.ownerId !== userId && rec.expiresAt > now) {
+            if (!active || rec.expiresAt > active.expiresAt) {
+              active = rec;
+            }
+          }
+        });
+        onChange(active);
+      },
+      () => {
+        // abaikan jika rules firestore belum aktif
+      }
+    );
+  } catch {
+    return () => {};
+  }
+}

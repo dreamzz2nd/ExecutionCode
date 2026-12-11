@@ -64,6 +64,22 @@
   } from './lib/profileThemes';
   import { markUserOffline } from './lib/friends';
   import { getWeekKey } from './lib/leaderboard';
+  import {
+    getHyperPlanById,
+    HYPER_FAMILY_MAX_MEMBERS,
+    HYPER_WEEKLY_DIAMOND_REWARD,
+    isOwnHyperSubscriptionActive,
+    loadStoredHyperSubscription,
+    normalizeHyperSubscription,
+    resolveHyperFamilyMembership,
+    saveStoredHyperSubscription,
+    subscribeHyperFamilyRealtime,
+    syncHyperFamilyToServers,
+    type HyperFamilyMember,
+    type HyperFamilyRecord,
+    type HyperPlanId,
+    type HyperSubscriptionState
+  } from './lib/subscription';
   import type { ExCodeProject, ExecutionStep, WorkspaceNode } from './lib/types';
 
   const NAV_STORAGE_KEY = 'excode_nav_state_v1';
@@ -251,8 +267,8 @@
           parsed.statsVersion === 2 || parsed.statsVersion === STATS_DEFAULTS_VERSION;
         const storedDate = typeof parsed.lastRefillDate === 'string' ? parsed.lastRefillDate : '';
         const needsDailyRefill = migratedV2OrNewer && storedDate !== '' && storedDate !== todayKey;
-        const baseHearts = migratedV2OrNewer && typeof parsed.hearts === 'number' ? parsed.hearts : 5;
-        const baseEnergy = migratedV2OrNewer && typeof parsed.energy === 'number' ? parsed.energy : 25;
+        const baseHearts = Math.min(5, Math.max(0, migratedV2OrNewer && typeof parsed.hearts === 'number' ? parsed.hearts : 5));
+        const baseEnergy = Math.min(25, Math.max(0, migratedV2OrNewer && typeof parsed.energy === 'number' ? parsed.energy : 25));
         const completedCount = typeof parsed.completedLessons === 'number' ? parsed.completedLessons : 0;
         const correctCount = typeof parsed.correctQuizzes === 'number' ? parsed.correctQuizzes : 0;
 
@@ -285,9 +301,9 @@
           xp: parsedXp,
           weeklyXp: resolvedWeeklyXp,
           weeklyXpWeekKey: currentWeekKey,
-          hearts: needsDailyRefill ? Math.max(baseHearts, 5) : baseHearts,
+          hearts: needsDailyRefill ? 5 : baseHearts,
           streak: resolvedStreak,
-          energy: needsDailyRefill ? Math.max(baseEnergy, 25) : baseEnergy,
+          energy: needsDailyRefill ? 25 : baseEnergy,
           completedLessons: completedCount,
           correctQuizzes: correctCount
         };
@@ -329,6 +345,7 @@
   const initialStats = loadStoredStatsForScope(initialScope);
   const initialDailyStats = loadStoredDailyStatsForScope(initialScope);
   const initialProfileTheme = loadStoredProfileTheme(initialScope);
+  const initialHyperSub = loadStoredHyperSubscription(initialScope);
   const initialProjects = loadStoredProjectsForScope(initialScope);
   const initialActiveProjectId =
     initialNav.activeProjectId && initialProjects.some((p) => p.id === initialNav.activeProjectId && !p.trashed)
@@ -426,6 +443,16 @@
   let debugDayOffset = $state(0);
   let dailyStats = $state<DailyActivityStats>(initialDailyStats);
   let profileTheme = $state<ProfileThemeConfig>(initialProfileTheme);
+  let hyperSubscription = $state<HyperSubscriptionState>(initialHyperSub);
+  let receivedFamilyRecord = $state<HyperFamilyRecord | null>(null);
+  let hyperWeeklyNotice = $state('');
+  let nowHyperTickMs = $state(Date.now());
+  let isHyperOwnActive = $derived(isOwnHyperSubscriptionActive(hyperSubscription, nowHyperTickMs));
+  let isHyperFamilyMember = $derived(
+    !isHyperOwnActive &&
+      Boolean(receivedFamilyRecord && receivedFamilyRecord.expiresAt > nowHyperTickMs)
+  );
+  let isHyperCodeActive = $derived(isHyperOwnActive || isHyperFamilyMember);
   let isFinished = $state(false);
   let completedLessons = $state(initialStats.completedLessons);
   let correctQuizzes = $state(initialStats.correctQuizzes);
@@ -963,9 +990,30 @@
   }
 
   function applyWeeklyResetForWeek(targetWeekKey: string): boolean {
-    if (weeklyXpWeekKey === targetWeekKey) return false;
-    weeklyXpWeekKey = targetWeekKey;
-    weeklyXp = 0;
+    let changed = false;
+    if (weeklyXpWeekKey !== targetWeekKey) {
+      weeklyXpWeekKey = targetWeekKey;
+      weeklyXp = 0;
+      changed = true;
+    }
+    if (reconcileHyperWeeklyReward(targetWeekKey)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  function reconcileHyperWeeklyReward(targetWeekKey = getEffectiveWeekKey()): boolean {
+    const nowMs = Date.now() + debugDayOffset * 86_400_000;
+    const ownActive = isOwnHyperSubscriptionActive(hyperSubscription, nowMs);
+    const familyActive = Boolean(receivedFamilyRecord && receivedFamilyRecord.expiresAt > nowMs);
+    if (!ownActive && !familyActive) return false;
+    if (hyperSubscription.lastWeeklyRewardWeekKey === targetWeekKey) return false;
+    xp += HYPER_WEEKLY_DIAMOND_REWARD;
+    hyperSubscription = {
+      ...hyperSubscription,
+      lastWeeklyRewardWeekKey: targetWeekKey
+    };
+    hyperWeeklyNotice = `Reward Mingguan Hyper Code: +${HYPER_WEEKLY_DIAMOND_REWARD} Diamond ditambahkan ke akunmu!`;
     return true;
   }
 
@@ -1001,8 +1049,8 @@
     reconcileStreakForDate(targetDateKey);
     if (lastRefillDate === targetDateKey) return false;
     lastRefillDate = targetDateKey;
-    energy = Math.max(energy, 25);
-    hearts = Math.max(hearts, 5);
+    energy = 25;
+    hearts = 5;
     dailyStats = createEmptyDailyActivityStats(targetDateKey);
     return true;
   }
@@ -1084,11 +1132,102 @@
   }
 
   function handleUseEnergyForHearts(): boolean {
-    if (energy <= 0) return false;
+    if (energy <= 0 || hearts >= 5) return false;
     energy -= 1;
-    hearts += 2;
+    hearts = Math.min(5, hearts + 2);
     sound.playSuccess();
     return true;
+  }
+
+  function buildCurrentOwnerIdentity() {
+    return {
+      ownerId: currentAccountScope,
+      ownerName:
+        onboardingProfile?.nickname?.trim() ||
+        appUser?.displayName ||
+        (githubUser ? `@${githubUser.login}` : 'Member ExCode'),
+      ownerUsername:
+        githubUser?.login ||
+        appUser?.email?.split('@')[0] ||
+        '',
+    };
+  }
+
+  async function handleActivateHyperPlan(planId: HyperPlanId): Promise<{ ok: boolean; error?: string }> {
+    const plan = getHyperPlanById(planId);
+    if (!plan) return { ok: false, error: 'Paket berlangganan tidak ditemukan.' };
+    if (planId === 'trial' && hyperSubscription.hasUsedTrial) {
+      return {
+        ok: false,
+        error: 'Paket Uji Coba Rp 5.000 hanya berlaku 1 kali per akun. Pilih Paket 1 Bulan atau 1 Tahun.'
+      };
+    }
+    const now = Date.now();
+    nowHyperTickMs = now;
+    const durationMs = plan.durationDays * 86_400_000;
+    const baseExpiry = isOwnHyperSubscriptionActive(hyperSubscription, now) ? hyperSubscription.expiresAt : now;
+    const nextSub: HyperSubscriptionState = {
+      ...hyperSubscription,
+      planId,
+      startedAt: isOwnHyperSubscriptionActive(hyperSubscription, now) && hyperSubscription.startedAt > 0
+        ? hyperSubscription.startedAt
+        : now,
+      expiresAt: baseExpiry + durationMs,
+      hasUsedTrial: hyperSubscription.hasUsedTrial || planId === 'trial'
+    };
+    hyperSubscription = nextSub;
+    reconcileHyperWeeklyReward(getEffectiveWeekKey());
+    if (nextSub.familyMembers.length > 0 && currentAccountScope !== 'guest') {
+      const owner = buildCurrentOwnerIdentity();
+      await syncHyperFamilyToServers(
+        {
+          ownerId: owner.ownerId,
+          ownerName: owner.ownerName,
+          ownerUsername: owner.ownerUsername,
+          planId: nextSub.planId ?? planId,
+          expiresAt: nextSub.expiresAt,
+          memberIds: nextSub.familyMembers.map((m) => m.id),
+          members: nextSub.familyMembers,
+          updatedAt: now
+        },
+        Boolean(appUser?.uid)
+      );
+    }
+    sound.playFanfare();
+    return { ok: true };
+  }
+
+  async function handleUpdateHyperFamilyMembers(members: HyperFamilyMember[]): Promise<void> {
+    const unique: HyperFamilyMember[] = [];
+    const seen = new Set<string>();
+    for (const m of members) {
+      if (!m?.id || m.id === currentAccountScope || seen.has(m.id)) continue;
+      seen.add(m.id);
+      unique.push(m);
+      if (unique.length >= HYPER_FAMILY_MAX_MEMBERS) break;
+    }
+    const nextSub: HyperSubscriptionState = {
+      ...hyperSubscription,
+      familyMembers: unique
+    };
+    hyperSubscription = nextSub;
+    if (currentAccountScope !== 'guest') {
+      const owner = buildCurrentOwnerIdentity();
+      await syncHyperFamilyToServers(
+        {
+          ownerId: owner.ownerId,
+          ownerName: owner.ownerName,
+          ownerUsername: owner.ownerUsername,
+          planId: nextSub.planId ?? 'monthly',
+          expiresAt: nextSub.expiresAt,
+          memberIds: unique.map((m) => m.id),
+          members: unique,
+          updatedAt: Date.now()
+        },
+        Boolean(appUser?.uid)
+      );
+    }
+    sound.playSuccess();
   }
 
   function handleRefillEnergyWithDiamond(): boolean {
@@ -1110,8 +1249,8 @@
   }
 
   function applyQuestReward(reward: DailyQuestReward) {
-    if (reward.energy) energy += reward.energy;
-    if (reward.hearts) hearts += reward.hearts;
+    if (reward.energy) energy = Math.min(25, energy + reward.energy);
+    if (reward.hearts) hearts = Math.min(5, hearts + reward.hearts);
     if (reward.xp) {
       xp += reward.xp;
       addWeeklyXp(reward.xp);
@@ -1701,12 +1840,15 @@
     })();
 
     const checkMidnightRefill = () => {
+      nowHyperTickMs = Date.now();
       const currentDayKey = getEffectiveDateKey();
       const currentWeekKey = getEffectiveWeekKey();
       if (currentDayKey !== lastRefillDate) {
         applyDailyResetForDate(currentDayKey);
       } else if (currentWeekKey !== weeklyXpWeekKey) {
         applyWeeklyResetForWeek(currentWeekKey);
+      } else {
+        reconcileHyperWeeklyReward(currentWeekKey);
       }
     };
     const midnightTimer = setInterval(checkMidnightRefill, 30_000);
@@ -1735,6 +1877,7 @@
     const nextStats = loadStoredStatsForScope(nextScope);
     const nextDaily = loadStoredDailyStatsForScope(nextScope);
     const nextTheme = loadStoredProfileTheme(nextScope);
+    const nextHyperSub = loadStoredHyperSubscription(nextScope);
     projects = nextProjects;
     aiAnalysisByProject = nextAi;
     onboardingProfile = nextOnboarding;
@@ -1751,6 +1894,9 @@
     correctQuizzes = nextStats.correctQuizzes;
     dailyStats = nextDaily;
     profileTheme = nextTheme;
+    hyperSubscription = nextHyperSub;
+    receivedFamilyRecord = null;
+    hyperWeeklyNotice = '';
     if (nextOnboarding) {
       selectedLanguageId = resolvePreferredLanguageId(nextOnboarding);
       activeTrackLang = nextOnboarding.favoriteLanguage;
@@ -1828,12 +1974,12 @@
         if (g.statsVersion === 2 || isCloudV3) {
           const cloudDate = typeof g.lastRefillDate === 'string' ? g.lastRefillDate : '';
           if (cloudDate && cloudDate !== effectiveToday) {
-            hearts = Math.max(typeof g.hearts === 'number' ? g.hearts : 5, 5);
-            energy = Math.max(typeof g.energy === 'number' ? g.energy : 25, 25);
+            hearts = 5;
+            energy = 25;
             lastRefillDate = effectiveToday;
           } else {
-            if (typeof g.hearts === 'number') hearts = g.hearts;
-            if (typeof g.energy === 'number') energy = g.energy;
+            if (typeof g.hearts === 'number') hearts = Math.min(5, Math.max(0, g.hearts));
+            if (typeof g.energy === 'number') energy = Math.min(25, Math.max(0, g.energy));
           }
         } else {
           hearts = 5;
@@ -1856,6 +2002,29 @@
         if (typeof g.correctQuizzes === 'number') correctQuizzes = Math.max(correctQuizzes, g.correctQuizzes);
         if (g.profileTheme && typeof g.profileTheme === 'object') {
           profileTheme = normalizeProfileTheme(g.profileTheme as Partial<ProfileThemeConfig>);
+        }
+        if (g.hyperSubscription && typeof g.hyperSubscription === 'object') {
+          const cloudHyper = normalizeHyperSubscription(g.hyperSubscription);
+          const mergedExpiresAt = Math.max(hyperSubscription.expiresAt, cloudHyper.expiresAt);
+          hyperSubscription = {
+            planId:
+              cloudHyper.expiresAt > hyperSubscription.expiresAt
+                ? cloudHyper.planId
+                : (hyperSubscription.planId ?? cloudHyper.planId),
+            startedAt:
+              cloudHyper.expiresAt > hyperSubscription.expiresAt
+                ? cloudHyper.startedAt
+                : (hyperSubscription.startedAt || cloudHyper.startedAt),
+            expiresAt: mergedExpiresAt,
+            hasUsedTrial: hyperSubscription.hasUsedTrial || cloudHyper.hasUsedTrial,
+            lastWeeklyRewardWeekKey:
+              hyperSubscription.lastWeeklyRewardWeekKey || cloudHyper.lastWeeklyRewardWeekKey,
+            familyMembers:
+              hyperSubscription.familyMembers.length >= cloudHyper.familyMembers.length
+                ? hyperSubscription.familyMembers
+                : cloudHyper.familyMembers
+          };
+          reconcileHyperWeeklyReward(effectiveWeekKey);
         }
         if (g.dailyStats && typeof g.dailyStats === 'object') {
           const cloudDaily = normalizeDailyActivityStats(g.dailyStats as Partial<DailyActivityStats>);
@@ -1964,7 +2133,8 @@
         completedLessons,
         correctQuizzes,
         dailyStats,
-        profileTheme
+        profileTheme,
+        hyperSubscription
       };
       cloudSyncTimer = setTimeout(() => {
         void saveAccountWorkspaceToCloud(
@@ -2012,6 +2182,38 @@
 
   $effect(() => {
     saveStoredProfileTheme(currentAccountScope, profileTheme);
+  });
+
+  $effect(() => {
+    saveStoredHyperSubscription(currentAccountScope, hyperSubscription);
+  });
+
+  $effect(() => {
+    const scope = currentAccountScope;
+    const hasFirebaseAuth = Boolean(appUser?.uid);
+    if (!scope || scope === 'guest') {
+      receivedFamilyRecord = null;
+      return;
+    }
+    let cancelled = false;
+    void resolveHyperFamilyMembership(scope, hasFirebaseAuth).then((record) => {
+      if (cancelled) return;
+      receivedFamilyRecord = record;
+      if (record) {
+        untrack(() => reconcileHyperWeeklyReward(getEffectiveWeekKey()));
+      }
+    });
+    const unsubscribe = subscribeHyperFamilyRealtime(scope, hasFirebaseAuth, (record) => {
+      if (cancelled) return;
+      receivedFamilyRecord = record;
+      if (record) {
+        untrack(() => reconcileHyperWeeklyReward(getEffectiveWeekKey()));
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   });
 
   $effect(() => {
@@ -2119,6 +2321,15 @@
     {energy}
     {dailyStats}
     {profileTheme}
+    hyperSubscription={hyperSubscription}
+    hyperFamilyRecord={receivedFamilyRecord}
+    {isHyperCodeActive}
+    {isHyperOwnActive}
+    {isHyperFamilyMember}
+    {hyperWeeklyNotice}
+    onDismissHyperWeeklyNotice={() => (hyperWeeklyNotice = '')}
+    onActivateHyperPlan={handleActivateHyperPlan}
+    onUpdateHyperFamilyMembers={handleUpdateHyperFamilyMembers}
     {completedLessons}
     {correctQuizzes}
     {projects}

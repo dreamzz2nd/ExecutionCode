@@ -1,6 +1,7 @@
 <script lang="ts">
   import momoImg from '../../assets/momo.png';
   import TechIcon from './TechIcon.svelte';
+  import FlatIcon from './FlatIcon.svelte';
   import { sound } from '../audio';
   import type { ActivePathLesson, LessonMaterialSection } from '../curriculum';
 
@@ -303,14 +304,14 @@
         {/if}
       </span>
 
-      <div class="flex items-center gap-1 font-black text-xs text-amber-500 shrink-0" title="Batre Energi tersisa">
+      <div class="flex items-center gap-1 font-black text-xs text-amber-500 shrink-0" title="Batre Energi tersisa (Maks. 25)">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
           <path d="M16 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2zm4 3v4h1a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-1zm-9.5-1.5L7.5 13H10l-.5 3.5 3-4.5H10l.5-3.5z" />
         </svg>
         <span>{energy}</span>
       </div>
 
-      <div class="flex items-center gap-1 font-black text-xs text-red-500 shrink-0" title="Nyawa tersisa">
+      <div class="flex items-center gap-1 font-black text-xs text-red-500 shrink-0" title="Nyawa tersisa (Maks. 5)">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
           <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
         </svg>
@@ -327,8 +328,9 @@
           <img src={momoImg} alt="Momo" class="w-full h-full object-contain" />
         </div>
         <div class="min-w-0">
-          <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-[#58a700] mb-0.5">
-            📖 Materi Level • {languageLabel}
+          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-[#58a700] mb-0.5">
+            <FlatIcon name="book" sizeClass="w-3 h-3" />
+            <span>Materi Level • {languageLabel}</span>
           </span>
           <h1 class="text-base sm:text-lg font-black text-gray-800 leading-snug">
             {materialData.headline}
@@ -467,9 +469,14 @@
           <button
             type="button"
             onclick={() => (showMaterialPeek = !showMaterialPeek)}
-            class="text-[11px] font-black text-[#1899d6] hover:underline cursor-pointer"
+            class="inline-flex items-center gap-1.5 text-[11px] font-black text-[#1899d6] hover:underline cursor-pointer"
           >
-            {showMaterialPeek ? '▲ Sembunyikan Materi' : '📖 Lihat Ringkasan Materi'}
+            {#if showMaterialPeek}
+              <span>▲ Sembunyikan Materi</span>
+            {:else}
+              <FlatIcon name="book" sizeClass="w-3.5 h-3.5" />
+              <span>Lihat Ringkasan Materi</span>
+            {/if}
           </button>
           <span class="text-[11px] font-bold text-gray-400">
             Pertanyaan {currentIdx + 1} dari {questions.length}
@@ -501,11 +508,14 @@
                   : 'bg-sky-100 text-[#1899d6]'}"
             >
               {#if currentQ.kind === 'bug-hunt'}
-                🐞 Cari Bug
+                <FlatIcon name="bug" sizeClass="w-3 h-3" />
+                <span>Cari Bug</span>
               {:else if currentQ.kind === 'multi-file-flow'}
-                🗂️ Bedah Multi-File
+                <FlatIcon name="layers" sizeClass="w-3 h-3" />
+                <span>Bedah Multi-File</span>
               {:else}
-                ⚡ Pertanyaan Pemahaman
+                <FlatIcon name="bolt" sizeClass="w-3 h-3" />
+                <span>Pertanyaan Pemahaman</span>
               {/if}
             </span>
 
@@ -525,8 +535,9 @@
           </h3>
 
           {#if showHint && currentQ.hint}
-            <p class="mt-1.5 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5">
-              💡 {currentQ.hint}
+            <p class="mt-1.5 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5 flex items-start gap-1.5">
+              <FlatIcon name="bulb" sizeClass="w-3.5 h-3.5 text-amber-500 mt-0.5" />
+              <span>{currentQ.hint}</span>
             </p>
           {/if}
         </div>
@@ -646,16 +657,21 @@
         <div class="flex flex-col sm:flex-row items-center justify-between gap-2.5">
           <div class="flex-1 min-w-0">
             {#if checkStatus === 'correct'}
-              <p class="text-xs sm:text-sm font-black text-[#58a700]">✓ Benar sekali! (-1 ⚡)</p>
+              <p class="text-xs sm:text-sm font-black text-[#58a700] flex items-center gap-1 flex-wrap">
+                <span>✓ Benar sekali!</span>
+                <span class="inline-flex items-center gap-0.5 text-amber-600">(-1 <FlatIcon name="bolt" sizeClass="w-3.5 h-3.5" />)</span>
+              </p>
               <p class="text-[11px] font-bold text-[#468700] mt-0.5">{currentQ.explanation}</p>
             {:else if checkStatus === 'wrong'}
-              <p class="text-xs sm:text-sm font-black text-[#ea2b2b]">
-                ✕ Belum tepat (-1 ♥, -1 ⚡)
+              <p class="text-xs sm:text-sm font-black text-[#ea2b2b] flex items-center gap-1 flex-wrap">
+                <span>✕ Belum tepat</span>
+                <span class="inline-flex items-center gap-0.5">(-1 <FlatIcon name="heart" sizeClass="w-3.5 h-3.5" />, -1 <FlatIcon name="bolt" sizeClass="w-3.5 h-3.5 text-amber-500" />)</span>
               </p>
               <p class="text-[11px] font-bold text-[#b81d1d] mt-0.5">{currentQ.explanation}</p>
             {:else if hearts <= 0}
-              <p class="text-xs font-extrabold text-rose-600">
-                ❤️ Nyawa habis! Pulihkan nyawa untuk lanjut menjawab.
+              <p class="text-xs font-extrabold text-rose-600 inline-flex items-center gap-1.5">
+                <FlatIcon name="heart" sizeClass="w-3.5 h-3.5 text-rose-500" />
+                <span>Nyawa habis! Pulihkan nyawa untuk lanjut menjawab.</span>
               </p>
             {:else}
               <p class="text-xs font-extrabold text-gray-400">
@@ -673,9 +689,10 @@
               <button
                 type="button"
                 onclick={() => onRestoreHearts()}
-                class="duo-btn duo-blue w-full sm:min-w-[170px] px-4 py-2 text-xs"
+                class="duo-btn duo-blue w-full sm:min-w-[170px] px-4 py-2 text-xs gap-1.5"
               >
-                ❤️ PULIHKAN NYAWA (+5)
+                <FlatIcon name="heart" sizeClass="w-3.5 h-3.5" />
+                <span>PULIHKAN NYAWA (+5)</span>
               </button>
             {:else if checkStatus === 'idle'}
               <button
@@ -799,9 +816,10 @@
           <button
             type="button"
             onclick={() => onRefillEnergyWithDiamond?.()}
-            class="duo-btn duo-blue px-4 py-2 text-xs"
+            class="duo-btn duo-blue px-4 py-2 text-xs gap-1.5"
           >
-            ⚡ Refill 25 Energi (-250)
+            <FlatIcon name="bolt" sizeClass="w-3.5 h-3.5" />
+            <span>Refill 25 Energi (-250)</span>
           </button>
         {:else}
           <button
@@ -821,8 +839,8 @@
   <div class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4">
     <div class="duo-card max-w-sm w-full p-5 bg-white space-y-3.5 animate-pop" role="dialog" aria-modal="true" aria-labelledby="exit-quiz-title">
       <div class="flex items-start gap-3">
-        <div class="w-10 h-10 rounded-xl bg-rose-50 border-2 border-rose-200 flex items-center justify-center text-lg shrink-0">
-          ⚠️
+        <div class="w-10 h-10 rounded-xl bg-rose-50 border-2 border-rose-200 text-rose-500 flex items-center justify-center shrink-0">
+          <FlatIcon name="alert" sizeClass="w-5 h-5" />
         </div>
         <div>
           <h3 id="exit-quiz-title" class="text-sm font-black text-gray-800">

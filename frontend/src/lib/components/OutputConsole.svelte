@@ -1,4 +1,6 @@
 <script lang="ts">
+  import FlatIcon from './FlatIcon.svelte';
+
   interface Props {
     conditionExpr?: string;
     conditionResult?: boolean;
@@ -10,7 +12,9 @@
 
 <div class="duo-card p-5 shadow-sm">
   <div class="flex items-center gap-2 mb-3">
-    <span class="text-xl">🖥️</span>
+    <span class="w-8 h-8 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+      <FlatIcon name="terminal" sizeClass="w-4 h-4" />
+    </span>
     <h3 class="font-black text-gray-700">LAYAR OUTPUT & LOGIKA</h3>
   </div>
   

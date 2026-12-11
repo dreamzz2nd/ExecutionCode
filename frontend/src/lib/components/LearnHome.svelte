@@ -14,9 +14,12 @@
   import ChallengePlayer from './ChallengePlayer.svelte';
   import DailyQuestsPanel from './DailyQuestsPanel.svelte';
   import FriendsPanel from './FriendsPanel.svelte';
+  import SubscriptionPanel from './SubscriptionPanel.svelte';
+  import AwardsPanel from './AwardsPanel.svelte';
   import QuestChestIcon from './QuestChestIcon.svelte';
   import UserAvatar from './UserAvatar.svelte';
   import TechIcon from './TechIcon.svelte';
+  import FlatIcon from './FlatIcon.svelte';
   import type { GithubUser, ImportedRepoFile } from '../github';
   import type { AppAuthUser, CloudFriendshipRecord } from '../firebase';
   import type { ExCodeProject } from '../types';
@@ -75,7 +78,7 @@
     type ActivePathLesson,
     type LearningProgressState
   } from '../curriculum';
-  import { computeUserAchievements } from '../achievements';
+  import { evaluateUserAwards } from '../awards';
   import {
     getExperienceLabel,
     getExplanationStyleLabel,
@@ -86,7 +89,15 @@
     type UserOnboardingProfile
   } from '../onboarding';
 
-  export type HomeTab = 'learn' | 'workspace' | 'repos' | 'leaderboard' | 'quests' | 'friends' | 'profile' | 'admin';
+  import {
+    createEmptyHyperSubscription,
+    type HyperFamilyMember,
+    type HyperFamilyRecord,
+    type HyperPlanId,
+    type HyperSubscriptionState
+  } from '../subscription';
+
+  export type HomeTab = 'learn' | 'workspace' | 'repos' | 'leaderboard' | 'quests' | 'awards' | 'friends' | 'subscription' | 'profile' | 'admin';
 
   interface Props {
     activeTab?: HomeTab;
@@ -110,6 +121,15 @@
     energy: number;
     dailyStats: DailyActivityStats;
     profileTheme?: ProfileThemeConfig;
+    hyperSubscription?: HyperSubscriptionState;
+    hyperFamilyRecord?: HyperFamilyRecord | null;
+    isHyperCodeActive?: boolean;
+    isHyperOwnActive?: boolean;
+    isHyperFamilyMember?: boolean;
+    hyperWeeklyNotice?: string;
+    onDismissHyperWeeklyNotice?: () => void;
+    onActivateHyperPlan?: (planId: HyperPlanId) => Promise<{ ok: boolean; error?: string }> | void;
+    onUpdateHyperFamilyMembers?: (members: HyperFamilyMember[]) => Promise<void> | void;
     completedLessons: number;
     correctQuizzes: number;
     projects: ExCodeProject[];
@@ -170,6 +190,15 @@
     energy,
     dailyStats,
     profileTheme = DEFAULT_PROFILE_THEME,
+    hyperSubscription = createEmptyHyperSubscription(),
+    hyperFamilyRecord = null,
+    isHyperCodeActive = false,
+    isHyperOwnActive = false,
+    isHyperFamilyMember = false,
+    hyperWeeklyNotice = '',
+    onDismissHyperWeeklyNotice,
+    onActivateHyperPlan,
+    onUpdateHyperFamilyMembers,
     completedLessons,
     correctQuizzes,
     projects,
@@ -229,6 +258,11 @@
   let profileAvatarInputEl: HTMLInputElement | undefined = $state();
   let profileAvatarUploading = $state(false);
   let profileAvatarError = $state('');
+  let pendingAvatarChange = $state<{
+    mode: 'upload' | 'default';
+    avatarUrl: string;
+    label: string;
+  } | null>(null);
 
   async function handleOwnProfileAvatarUpload(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
@@ -251,7 +285,11 @@
     profileAvatarUploading = true;
     try {
       const dataUrl = await resizeAvatarToDataUrl(file);
-      onUpdateProfileAvatar?.('upload', dataUrl);
+      pendingAvatarChange = {
+        mode: 'upload',
+        avatarUrl: dataUrl,
+        label: file.name || 'Foto Profil Baru'
+      };
       sound.playStep();
     } catch (err: any) {
       profileAvatarError = err?.message || 'Gagal memproses foto profil.';
@@ -259,6 +297,14 @@
     } finally {
       profileAvatarUploading = false;
     }
+  }
+
+  function confirmPendingAvatarChange() {
+    if (!pendingAvatarChange) return;
+    profileAvatarError = '';
+    onUpdateProfileAvatar?.(pendingAvatarChange.mode, pendingAvatarChange.avatarUrl);
+    pendingAvatarChange = null;
+    sound.playSuccess();
   }
 
   function triggerDebugNextDay() {
@@ -273,14 +319,19 @@
   );
   const dailyQuestsList = $derived(buildDailyQuests(normalizedDailyStats));
   const claimableQuestsCount = $derived.by(() => {
-    const readyQuests = dailyQuestsList.filter((q) => q.isCompleted && !q.isClaimed).length;
-    const readyChest =
-      !normalizedDailyStats.bonusChestClaimed &&
-      normalizedDailyStats.claimedQuestIds.length >= DAILY_BONUS_CHEST_REQUIRED_CLAIMS
-        ? 1
-        : 0;
-    return readyQuests + readyChest;
+    return dailyQuestsList.filter((q) => q.category === 'progress' && q.isCompleted && !q.isClaimed).length;
   });
+
+  const userAwards = $derived(
+    evaluateUserAwards({
+      xp,
+      streak,
+      completedLessons,
+      correctQuizzes,
+      hasGithub: Boolean(githubUser?.login),
+      codeStepsToday: normalizedDailyStats.codeStepsToday
+    })
+  );
 
   function updateIncomingPopupAndBadge(
     friends: FriendProfile[],
@@ -607,6 +658,14 @@
     };
   });
 
+  function summarizeLevelPoint(title: string): string {
+    const clean = title.split(':')[0].trim();
+    const parts = clean.split(/\s*[&→/]\s*/).filter(Boolean);
+    const primary = (parts.length > 1 && clean.length > 20 ? parts[0] : clean).trim();
+    const words = primary.split(/\s+/);
+    return words.length > 3 ? words.slice(0, 3).join(' ') : primary;
+  }
+
   function openPathLesson(lesson: ActivePathLesson) {
     activePathLesson = lesson;
   }
@@ -619,7 +678,7 @@
   }
 
   function switchMainTab(
-    nextTab: 'learn' | 'workspace' | 'leaderboard' | 'quests' | 'friends' | 'profile' | 'admin',
+    nextTab: 'learn' | 'workspace' | 'leaderboard' | 'quests' | 'awards' | 'friends' | 'subscription' | 'profile' | 'admin',
     importRepo: boolean = false
   ) {
     if (activePathLesson && !confirmLeaveActiveLesson()) {
@@ -784,55 +843,55 @@
   });
 </script>
 
-<div class="min-h-screen bg-white text-[#3c3c3c] flex flex-col md:flex-row pb-20 md:pb-0">
+<div class="min-h-screen w-full overflow-x-clip bg-white text-[#3c3c3c] flex flex-col md:flex-row pb-20 md:pb-0">
   <!-- ================= LEFT SIDEBAR ================= -->
-  <aside class="hidden md:flex md:w-64 lg:w-68 shrink-0 flex-col border-r-2 border-gray-200 bg-white sticky top-0 h-screen px-4 py-6">
-    <div class="px-3 mb-7 flex items-center gap-2.5">
-      <img src={momoImg} alt="ExCode" class="w-9 h-9 object-contain" />
-      <span class="font-black text-3xl text-[#58cc02] tracking-tight">excode</span>
+  <aside class="hidden md:flex md:w-60 lg:w-64 shrink-0 flex-col border-r-2 border-gray-200 bg-white sticky top-0 h-screen overflow-y-auto px-3.5 py-5">
+    <div class="px-2.5 mb-5 flex items-center gap-2.5 shrink-0">
+      <img src={momoImg} alt="ExCode" class="w-8 h-8 object-contain" />
+      <span class="font-black text-2xl lg:text-3xl text-[#58cc02] tracking-tight">excode</span>
     </div>
 
-    <nav class="flex flex-col gap-2 flex-1">
+    <nav class="flex flex-col gap-1.5 flex-1 min-h-0">
       <button
         onclick={() => switchMainTab('learn')}
-        class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'learn'
+        class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'learn'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
-        <img src={iconBook} alt="" class="w-8 h-8 object-contain shrink-0" />
+        <img src={iconBook} alt="" class="w-7 h-7 object-contain shrink-0" />
         <span>Belajar</span>
       </button>
 
       <button
         onclick={() => switchMainTab('workspace', false)}
-        class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'workspace'
+        class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'workspace'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
-        <img src={iconChecklist} alt="" class="w-8 h-8 object-contain shrink-0" />
+        <img src={iconChecklist} alt="" class="w-7 h-7 object-contain shrink-0" />
         <span>Bedah Kode</span>
       </button>
 
       {#if isLoggedIn}
         <button
           onclick={() => switchMainTab('leaderboard')}
-          class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'leaderboard'
+          class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'leaderboard'
             ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
             : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
         >
-          <img src={iconMedal} alt="" class="w-8 h-8 object-contain shrink-0" />
+          <img src={iconMedal} alt="" class="w-7 h-7 object-contain shrink-0" />
           <span>Papan Skor</span>
         </button>
       {/if}
 
       <button
         onclick={() => switchMainTab('quests')}
-        class="flex items-center justify-between gap-2 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'quests'
+        class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'quests'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
-        <span class="flex items-center gap-4 min-w-0">
-          <img src={iconMountain} alt="" class="w-8 h-8 object-contain shrink-0" />
+        <span class="flex items-center gap-3.5 min-w-0">
+          <img src={iconMountain} alt="" class="w-7 h-7 object-contain shrink-0" />
           <span>Misi</span>
         </span>
         {#if claimableQuestsCount > 0}
@@ -843,14 +902,31 @@
       </button>
 
       <button
-        onclick={() => switchMainTab('friends')}
-        class="flex items-center justify-between gap-2 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'friends'
+        onclick={() => switchMainTab('awards')}
+        class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'awards'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
-        <span class="flex items-center gap-4 min-w-0">
+        <span class="flex items-center gap-3.5 min-w-0">
+          <span class="w-7 h-7 rounded-lg {activeTab === 'awards' ? 'bg-[#1cb0f6] text-white' : 'bg-amber-50 text-amber-500'} flex items-center justify-center shrink-0">
+            <FlatIcon name="medal" sizeClass="w-4 h-4" />
+          </span>
+          <span class="truncate">Penghargaan</span>
+        </span>
+        <span class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 text-[10px] font-black leading-none shrink-0">
+          {userAwards.filter((a) => a.unlocked).length}/{userAwards.length}
+        </span>
+      </button>
+
+      <button
+        onclick={() => switchMainTab('friends')}
+        class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'friends'
+          ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
+          : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
+      >
+        <span class="flex items-center gap-3.5 min-w-0">
           <span class="relative shrink-0">
-            <img src={iconFriends} alt="" class="w-8 h-8 object-contain shrink-0" />
+            <img src={iconFriends} alt="" class="w-7 h-7 object-contain shrink-0" />
             {#if incomingFriendRequests.length > 0}
               <span class="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5" aria-hidden="true">
                 <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
@@ -868,30 +944,53 @@
       </button>
 
       <button
+        onclick={() => switchMainTab('subscription')}
+        class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'subscription'
+          ? 'bg-amber-50 border-amber-300 text-amber-600'
+          : isHyperCodeActive
+            ? 'bg-gradient-to-r from-amber-50/70 to-yellow-50/70 border-amber-200/70 text-amber-700 hover:bg-amber-50'
+            : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
+      >
+        <span class="flex items-center gap-3.5 min-w-0">
+          <span class="w-7 h-7 rounded-lg {isHyperCodeActive ? 'bg-amber-400 text-white' : 'bg-amber-100 text-amber-600'} flex items-center justify-center shrink-0">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M5 16L3 6l5.5 4L12 4l3.5 6L21 6l-2 10H5zm0 2h14v2H5v-2z" />
+            </svg>
+          </span>
+          <span class="truncate">Hyper Code</span>
+        </span>
+        {#if isHyperCodeActive}
+          <span class="px-2 py-0.5 rounded-full bg-amber-400 text-white text-[9px] font-black leading-none shrink-0">
+            {isHyperOwnActive ? 'AKTIF' : isHyperFamilyMember ? 'FAM' : 'AKTIF'}
+          </span>
+        {/if}
+      </button>
+
+      <button
         onclick={() => switchMainTab('profile')}
-        class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'profile'
+        class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'profile'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
-        <img src={iconProfile} alt="" class="w-8 h-8 object-contain shrink-0" />
+        <img src={iconProfile} alt="" class="w-7 h-7 object-contain shrink-0" />
         <span>Profil</span>
       </button>
 
       {#if userRole === 'admin'}
         <button
           onclick={() => switchMainTab('admin')}
-          class="flex items-center gap-4 px-4 py-3 rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'admin'
+          class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'admin'
             ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
             : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
         >
-          <img src={iconAdmin} alt="" class="w-8 h-8 object-contain shrink-0" />
+          <img src={iconAdmin} alt="" class="w-7 h-7 object-contain shrink-0" />
           <span>Admin</span>
         </button>
       {/if}
     </nav>
 
     <!-- Primary Account Card (Google avatar stays Google like Vercel) -->
-    <div class="pt-4 border-t-2 border-gray-100 px-2">
+    <div class="pt-3 mt-3 border-t-2 border-gray-100 px-1 shrink-0">
       <button
         onclick={() => {
           if (primaryAccount) switchMainTab('profile');
@@ -934,15 +1033,15 @@
           {streak}
         </span>
       {/if}
-      <span class="inline-flex items-center gap-1 text-amber-500" title="Batre Energi">
+      <span class="inline-flex items-center gap-1 text-amber-500" title="Batre Energi (Maks. 25, refill tiap ganti hari)">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M16 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2zm4 3v4h1a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-1zm-9.5-1.5L7.5 13H10l-.5 3.5 3-4.5H10l.5-3.5z"/></svg>
         {energy}
       </span>
-      <span class="inline-flex items-center gap-1 text-sky-500" title="Total EXP">
+      <span class="inline-flex items-center gap-1 text-sky-500" title="Total Diamond / EXP">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12l4 6-10 12L2 9l4-6z"/></svg>
         {xp}
       </span>
-      <span class="inline-flex items-center gap-1 text-red-500" title="Nyawa">
+      <span class="inline-flex items-center gap-1 text-red-500" title="Nyawa (Maks. 5, refill tiap ganti hari)">
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
         {hearts}
       </span>
@@ -950,18 +1049,19 @@
         <button
           type="button"
           onclick={triggerDebugNextDay}
-          class="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[10px] font-black cursor-pointer"
+          class="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[10px] font-black cursor-pointer inline-flex items-center gap-1"
           title="Debug: Simulasi ganti hari (00:00) untuk uji refill Energi & Nyawa"
         >
-          🧪 +1 Hari
+          <FlatIcon name="flask" sizeClass="w-3 h-3" />
+          <span>+1 Hari</span>
         </button>
       {/if}
     </div>
   </div>
 
   <!-- ================= CENTER MAIN CONTENT ================= -->
-  <main class="flex-1 min-w-0 px-4 sm:px-8 {activeTab === 'learn' && activePathLesson ? 'py-3' : 'py-6'} flex justify-center">
-    <div class="w-full {activeTab === 'workspace' ? (isImportRepoView ? 'max-w-[760px]' : 'max-w-5xl') : activeTab === 'admin' || activeTab === 'friends' ? 'max-w-5xl' : activeTab === 'quests' ? 'max-w-2xl' : activeTab === 'learn' && activePathLesson ? 'max-w-3xl' : 'max-w-[580px]'}">
+  <main class="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 {activeTab === 'learn' && activePathLesson ? 'py-3' : 'py-6'} flex justify-center">
+    <div class="w-full min-w-0 {activeTab === 'workspace' ? (isImportRepoView ? 'max-w-[760px]' : 'max-w-5xl') : activeTab === 'admin' || activeTab === 'friends' || activeTab === 'profile' || activeTab === 'awards' ? 'max-w-5xl' : activeTab === 'subscription' ? 'max-w-4xl' : activeTab === 'quests' ? 'max-w-2xl' : activeTab === 'learn' && activePathLesson ? 'max-w-3xl' : 'max-w-[580px]'}">
       {#if activeTab === 'learn'}
         {#if activePathLesson}
           <ChallengePlayer
@@ -1006,35 +1106,84 @@
           </div>
         {/if}
 
-        <!-- ================= UNIT 1: LEVEL PERMULAAN (PEMANASAN) ================= -->
-        <div class="{isLoggedIn ? 'bg-[#58cc02] border-b-4 border-[#58a700] text-white' : 'bg-gray-200 border-b-4 border-gray-300 text-gray-500'} rounded-2xl px-6 py-5 flex items-center justify-between gap-4 {onboardingProfile ? 'mb-5' : 'mb-8'} shadow-xs">
-          <div class="min-w-0">
-            <div class="flex items-center gap-2 text-xs font-black uppercase tracking-wider {isLoggedIn ? 'text-white/85' : 'text-gray-400'} mb-1">
-              <span>UNIT 1 • PERMULAAN ({curriculum.languageLabel})</span>
-              {#if activeRepoLabel !== 'Pilih Repo GitHub'}
-                <span class="{isLoggedIn ? 'bg-white/20' : 'bg-gray-300/70'} px-2 py-0.5 rounded-full truncate max-w-[160px]">{activeRepoLabel}</span>
-              {/if}
+        {#if hyperWeeklyNotice}
+          <div class="duo-card p-3.5 mb-5 bg-gradient-to-r from-amber-50 to-yellow-50 border-amber-300 flex items-center justify-between gap-3 animate-pop">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-xl bg-amber-400 text-white flex items-center justify-center shrink-0">
+                <FlatIcon name="diamond" sizeClass="w-4 h-4" />
+              </span>
+              <p class="text-xs font-black text-amber-800">{hyperWeeklyNotice}</p>
             </div>
-            <h1 class="text-xl sm:text-2xl font-black leading-tight">
+            <button
+              type="button"
+              onclick={() => onDismissHyperWeeklyNotice?.()}
+              class="text-xs font-black text-amber-700 hover:underline cursor-pointer shrink-0"
+            >
+              Tutup
+            </button>
+          </div>
+        {/if}
+
+        {#if !isHyperCodeActive}
+          <div class="duo-card p-3.5 mb-5 bg-gradient-to-r from-slate-50 via-amber-50/70 to-sky-50 border-amber-200 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-[200px] flex-1">
+              <span class="px-2 py-0.5 rounded-md bg-amber-200 text-amber-900 text-[9px] font-black uppercase tracking-wider shrink-0">
+                IKLAN
+              </span>
+              <div class="min-w-0">
+                <p class="text-xs font-black text-gray-800 leading-snug">
+                  Belajar Tanpa Iklan &amp; Benefit Eksklusif Hyper Code!
+                </p>
+                <p class="text-[11px] font-bold text-gray-500">
+                  Coba <strong class="text-amber-700">Hyper Code Rp 5.000</strong> bulan pertama (+25 Diamond/minggu &amp; Family 3 teman).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onclick={() => switchMainTab('subscription')}
+              class="duo-btn duo-blue px-3.5 py-1.5 text-[11px] shrink-0"
+            >
+              Upgrade Hyper →
+            </button>
+          </div>
+        {/if}
+
+        <!-- ================= UNIT 1: LEVEL PERMULAAN (PEMANASAN) ================= -->
+        {@const unit1DoneCount = (u1l1Done ? 1 : 0) + (u1l2Done ? 1 : 0) + (u1l3Done ? 1 : 0)}
+        <div class="{isLoggedIn ? 'bg-[#58cc02] border-b-4 border-[#58a700] text-white' : 'bg-gray-200 border-b-4 border-gray-300 text-gray-500'} rounded-2xl px-5 sm:px-6 py-4 sm:py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 {onboardingProfile ? 'mb-4' : 'mb-6'} shadow-xs">
+          <div class="min-w-0 space-y-1">
+            <div class="flex flex-wrap items-center gap-2 text-[11px] font-black uppercase tracking-wider">
+              <span class="px-2.5 py-0.5 rounded-full {isLoggedIn ? 'bg-black/15 text-white' : 'bg-gray-300 text-gray-600'}">
+                UNIT 1 • PERMULAAN
+              </span>
+              <span class="{isLoggedIn ? 'text-white/90' : 'text-gray-500'}">{curriculum.languageLabel}</span>
+              <span class="px-2 py-0.5 rounded-full {isLoggedIn ? 'bg-white/20 text-white' : 'bg-gray-300/70 text-gray-600'}">
+                {unit1DoneCount}/3 Level
+              </span>
+            </div>
+            <h1 class="text-lg sm:text-xl font-black leading-snug">
               {curriculum.unit1Title}
             </h1>
+            <p class="text-xs font-bold {isLoggedIn ? 'text-white/85' : 'text-gray-500'}">
+              Pemanasan sintaks inti, percabangan, &amp; alur kode {curriculum.languageLabel}.
+            </p>
           </div>
 
           <button
+            type="button"
             onclick={onOpenVisualizer}
             class="{isLoggedIn
-              ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white'
-              : 'bg-gray-300/80 hover:bg-gray-300 border-gray-400/50 text-gray-600'} border-2 border-b-4 rounded-2xl px-4 py-3 text-xs font-black uppercase tracking-wide flex items-center gap-2 shrink-0 cursor-pointer active:translate-y-0.5 transition-all"
+              ? 'bg-white hover:bg-emerald-50 border-emerald-700/20 text-[#58a700]'
+              : 'bg-gray-100 hover:bg-white border-gray-300 text-gray-600'} border-2 border-b-4 rounded-2xl px-4 py-2.5 text-xs font-black uppercase tracking-wide flex items-center justify-center gap-2 shrink-0 cursor-pointer active:translate-y-0.5 transition-all"
           >
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-            </svg>
-            <span class="hidden sm:inline">Editor Bebas</span>
+            <FlatIcon name="terminal" sizeClass="w-4 h-4" />
+            <span>Editor Bebas</span>
           </button>
         </div>
 
         {#if isLoggedIn && onboardingProfile}
-          <div class="duo-card p-4 mb-7 flex flex-wrap items-center justify-between gap-3 bg-[#f7feff] border-[#bfe8ff]">
+          <div class="duo-card p-3.5 mb-5 flex flex-wrap items-center justify-between gap-3 bg-[#f7feff] border-[#bfe8ff]">
             <div class="flex items-center gap-3 min-w-0">
               <img src={momoImg} alt="Momo" class="w-10 h-10 object-contain shrink-0" />
               <div class="min-w-0">
@@ -1059,7 +1208,7 @@
         {/if}
 
         <!-- Peta Belajar Unit 1 (Level 1 -> Level 2 -> Level 3 -> Peti Bonus) -->
-        <div class="relative flex flex-col items-center gap-6 py-3">
+        <div class="relative w-full overflow-x-clip flex flex-col items-center gap-6 py-3">
           <!-- Level 1 -->
           <div class="relative flex flex-col items-center">
             {#if !isLoggedIn}
@@ -1076,7 +1225,7 @@
             <button
               onclick={() => u1l1Unlocked && openPathLesson(curriculum.unit1[0])}
               disabled={!u1l1Unlocked}
-              title={curriculum.unit1[0].subtitle}
+              title="{curriculum.unit1[0].title} — {curriculum.unit1[0].subtitle}"
               class="w-20 h-20 rounded-full border-b-[6px] flex items-center justify-center transition-all shadow-sm {u1l1Unlocked
                 ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
                 : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
@@ -1091,13 +1240,13 @@
                 </svg>
               {/if}
             </button>
-            <span class="mt-2 text-xs font-black {u1l1Unlocked ? 'text-gray-700' : 'text-gray-400'}">
-              Level 1 • {curriculum.unit1[0].title}
+            <span class="mt-2 px-2 py-0.5 text-xs font-black text-center leading-tight max-w-[160px] sm:max-w-[185px] {u1l1Unlocked ? 'text-gray-700' : 'text-gray-400'}">
+              Lvl 1 • {summarizeLevelPoint(curriculum.unit1[0].title)}
             </span>
           </div>
 
           <!-- Level 2 -->
-          <div class="flex flex-col items-center -translate-x-10 sm:-translate-x-14">
+          <div class="flex flex-col items-center -translate-x-6 sm:-translate-x-10">
             {#if nextActiveNodeId === 'u1-l2'}
               <div class="mb-2 bg-white border-2 border-gray-200 shadow-xs rounded-xl px-3.5 py-1 text-[11px] font-black uppercase tracking-wider text-[#58cc02] animate-bounce">
                 LANJUT
@@ -1106,7 +1255,7 @@
             <button
               onclick={() => u1l2Unlocked && openPathLesson(curriculum.unit1[1])}
               disabled={!u1l2Unlocked}
-              title={u1l2Unlocked ? curriculum.unit1[1].subtitle : 'Selesaikan Level 1 dulu'}
+              title={u1l2Unlocked ? `${curriculum.unit1[1].title} — ${curriculum.unit1[1].subtitle}` : 'Selesaikan Level 1 dulu'}
               class="w-[74px] h-[74px] rounded-full flex items-center justify-center border-b-[6px] transition-all {u1l2Unlocked
                 ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
                 : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
@@ -1125,13 +1274,13 @@
                 </svg>
               {/if}
             </button>
-            <span class="mt-2 text-xs font-extrabold {u1l2Unlocked ? 'text-gray-700' : 'text-gray-400'}">
-              Level 2 • {curriculum.unit1[1].title}
+            <span class="mt-2 px-2 py-0.5 text-xs font-extrabold text-center leading-tight max-w-[150px] sm:max-w-[175px] {u1l2Unlocked ? 'text-gray-700' : 'text-gray-400'}">
+              Lvl 2 • {summarizeLevelPoint(curriculum.unit1[1].title)}
             </span>
           </div>
 
           <!-- Level 3 -->
-          <div class="flex flex-col items-center translate-x-10 sm:translate-x-14">
+          <div class="flex flex-col items-center translate-x-6 sm:translate-x-10">
             {#if nextActiveNodeId === 'u1-l3'}
               <div class="mb-2 bg-white border-2 border-gray-200 shadow-xs rounded-xl px-3.5 py-1 text-[11px] font-black uppercase tracking-wider text-[#58cc02] animate-bounce">
                 LANJUT
@@ -1140,7 +1289,7 @@
             <button
               onclick={() => u1l3Unlocked && openPathLesson(curriculum.unit1[2])}
               disabled={!u1l3Unlocked}
-              title={u1l3Unlocked ? curriculum.unit1[2].subtitle : 'Selesaikan Level 2 dulu'}
+              title={u1l3Unlocked ? `${curriculum.unit1[2].title} — ${curriculum.unit1[2].subtitle}` : 'Selesaikan Level 2 dulu'}
               class="w-[74px] h-[74px] rounded-full flex items-center justify-center border-b-[6px] transition-all {u1l3Unlocked
                 ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
                 : 'bg-[#e5e5e5] border-[#cfcfcf] text-gray-400 cursor-not-allowed'}"
@@ -1159,8 +1308,8 @@
                 </svg>
               {/if}
             </button>
-            <span class="mt-2 text-xs font-extrabold {u1l3Unlocked ? 'text-gray-700' : 'text-gray-400'}">
-              Level 3 • {curriculum.unit1[2].title}
+            <span class="mt-2 px-2 py-0.5 text-xs font-extrabold text-center leading-tight max-w-[150px] sm:max-w-[175px] {u1l3Unlocked ? 'text-gray-700' : 'text-gray-400'}">
+              Lvl 3 • {summarizeLevelPoint(curriculum.unit1[2].title)}
             </span>
           </div>
 
@@ -1168,7 +1317,7 @@
           <div class="flex flex-col items-center">
             {#if nextActiveNodeId === 'u1-chest'}
               <div class="mb-2 bg-amber-50 border-2 border-amber-300 rounded-xl px-3.5 py-1 text-[11px] font-black uppercase tracking-wider text-amber-700 animate-bounce">
-                BUKA GEMBOK UNIT 2!
+                BUKA UNIT 2!
               </div>
             {/if}
             <button
@@ -1195,36 +1344,52 @@
                 </svg>
               {/if}
             </button>
-            <span class="mt-1.5 text-[11px] font-black {trackChestClaimed ? 'text-[#58cc02]' : chestUnlocked ? 'text-amber-600' : 'text-gray-400'}">
-              {trackChestClaimed ? 'Unit 2 Terbuka!' : unit1AllDone ? 'Klaim Peti (+25 XP) & Buka Unit 2' : 'Peti Bonus (Selesaikan Lvl 1–3)'}
+            <span class="mt-1.5 text-[11px] font-black text-center leading-tight max-w-[165px] {trackChestClaimed ? 'text-[#58cc02]' : chestUnlocked ? 'text-amber-600' : 'text-gray-400'}">
+              {trackChestClaimed ? 'Unit 2 Terbuka' : unit1AllDone ? 'Klaim Peti (+25 XP)' : 'Peti Bonus Unit 1'}
             </span>
           </div>
         </div>
 
         <!-- ================= GERBANG LOMPAT LEVEL (KHUSUS MENENGAH / PRO) ================= -->
         {#if isLoggedIn && !unit2Unlocked && isExperiencedUser}
-          <div class="my-4 p-5 rounded-2xl border-2 border-dashed border-[#1cb0f6] bg-[#f0faff] flex flex-wrap items-center justify-between gap-4">
-            <div class="flex items-center gap-3.5 min-w-0 flex-1">
-              <img src={momoImg} alt="Momo" class="w-11 h-11 object-contain shrink-0" />
-              <div class="min-w-0">
-                <p class="text-[11px] font-black uppercase tracking-wider text-[#1899d6]">
-                  Jalur Cepat • {getExperienceLabel(onboardingProfile!.experienceLevel)}
-                </p>
-                <h3 class="text-sm font-black text-gray-800">
-                  Sudah jago dasarnya? Lompat langsung ke Level Sungguhan!
+          <div class="duo-card my-6 p-5 sm:p-6 border-sky-200 bg-white space-y-4 shadow-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-50 border border-sky-200 text-[#1899d6] text-[11px] font-black uppercase tracking-wider">
+                <FlatIcon name="bolt" sizeClass="w-3.5 h-3.5" />
+                <span>Jalur Cepat • {getExperienceLabel(onboardingProfile!.experienceLevel)}</span>
+              </span>
+              <span class="text-[11px] font-extrabold text-gray-400 uppercase tracking-wide">
+                Unit 1 → Unit 2
+              </span>
+            </div>
+
+            <div class="flex items-center gap-4">
+              <div class="w-14 h-14 rounded-2xl bg-[#f0faff] border-2 border-sky-200 flex items-center justify-center p-2 shrink-0">
+                <img src={momoImg} alt="Momo" class="w-full h-full object-contain" />
+              </div>
+              <div class="min-w-0 flex-1 space-y-1">
+                <h3 class="text-base font-black text-gray-800 leading-snug">
+                  Lewati Pemanasan &amp; Langsung ke Unit 2
                 </h3>
-                <p class="text-xs font-bold text-gray-500 mt-0.5">
+                <p class="text-xs font-bold text-gray-500 leading-relaxed">
                   {curriculum.jumpQuiz.subtitle}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onclick={() => openPathLesson(curriculum.jumpQuiz)}
-              class="duo-btn duo-blue px-4 py-2.5 text-xs shrink-0"
-            >
-              LOMPAT KE SINI ⚡
-            </button>
+
+            <div class="pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
+              <p class="text-[11px] font-bold text-gray-400">
+                Selesaikan tes singkat untuk langsung membuka Unit 2
+              </p>
+              <button
+                type="button"
+                onclick={() => openPathLesson(curriculum.jumpQuiz)}
+                class="duo-btn duo-blue px-5 py-2.5 text-xs gap-1.5 shrink-0"
+              >
+                <FlatIcon name="bolt" sizeClass="w-3.5 h-3.5" />
+                <span>Mulai Tes Lompat</span>
+              </button>
+            </div>
           </div>
         {/if}
 
@@ -1243,9 +1408,9 @@
           </span>
         </div>
 
-        <div class="flex flex-col items-center gap-6 py-2">
+        <div class="w-full overflow-x-clip flex flex-col items-center gap-6 py-2">
           <!-- Unit 2 Level 1 -->
-          <div class="flex flex-col items-center -translate-x-8 sm:-translate-x-12">
+          <div class="flex flex-col items-center -translate-x-6 sm:-translate-x-10">
             {#if nextActiveNodeId === 'u2-l1'}
               <div class="mb-2 bg-white border-2 border-sky-200 shadow-xs rounded-xl px-4 py-1 text-[11px] font-black uppercase tracking-wider text-[#1899d6] animate-bounce">
                 MULAI UNIT 2
@@ -1254,7 +1419,7 @@
             <button
               onclick={() => u2l1Unlocked && openPathLesson(curriculum.unit2[0])}
               disabled={!u2l1Unlocked}
-              title={u2l1Unlocked ? curriculum.unit2[0].subtitle : 'Buka Unit 2 via Peti Unit 1 atau Kuis Lompat'}
+              title={u2l1Unlocked ? `${curriculum.unit2[0].title} — ${curriculum.unit2[0].subtitle}` : 'Buka Unit 2 via Peti Unit 1 atau Kuis Lompat'}
               class="w-20 h-20 rounded-full border-b-[6px] flex items-center justify-center transition-all shadow-sm {u2l1Unlocked
                 ? u2l1Done
                   ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
@@ -1275,13 +1440,13 @@
                 </svg>
               {/if}
             </button>
-            <span class="mt-2 text-xs font-black {u2l1Unlocked ? 'text-gray-700' : 'text-gray-400'}">
-              Level 4 • {curriculum.unit2[0].title}
+            <span class="mt-2 px-2 py-0.5 text-xs font-black text-center leading-tight max-w-[150px] sm:max-w-[175px] {u2l1Unlocked ? 'text-gray-700' : 'text-gray-400'}">
+              Lvl 4 • {summarizeLevelPoint(curriculum.unit2[0].title)}
             </span>
           </div>
 
           <!-- Unit 2 Level 2 -->
-          <div class="flex flex-col items-center translate-x-8 sm:translate-x-12">
+          <div class="flex flex-col items-center translate-x-6 sm:translate-x-10">
             {#if nextActiveNodeId === 'u2-l2'}
               <div class="mb-2 bg-white border-2 border-sky-200 shadow-xs rounded-xl px-4 py-1 text-[11px] font-black uppercase tracking-wider text-[#1899d6] animate-bounce">
                 LANJUT
@@ -1290,7 +1455,7 @@
             <button
               onclick={() => u2l2Unlocked && openPathLesson(curriculum.unit2[1])}
               disabled={!u2l2Unlocked}
-              title={u2l2Unlocked ? curriculum.unit2[1].subtitle : 'Selesaikan Level 4 dulu'}
+              title={u2l2Unlocked ? `${curriculum.unit2[1].title} — ${curriculum.unit2[1].subtitle}` : 'Selesaikan Level 4 dulu'}
               class="w-[76px] h-[76px] rounded-full border-b-[6px] flex items-center justify-center transition-all shadow-sm {u2l2Unlocked
                 ? u2l2Done
                   ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
@@ -1311,8 +1476,8 @@
                 </svg>
               {/if}
             </button>
-            <span class="mt-2 text-xs font-black {u2l2Unlocked ? 'text-gray-700' : 'text-gray-400'}">
-              Level 5 • {curriculum.unit2[1].title}
+            <span class="mt-2 px-2 py-0.5 text-xs font-black text-center leading-tight max-w-[150px] sm:max-w-[175px] {u2l2Unlocked ? 'text-gray-700' : 'text-gray-400'}">
+              Lvl 5 • {summarizeLevelPoint(curriculum.unit2[1].title)}
             </span>
           </div>
         </div>
@@ -1332,9 +1497,9 @@
           </span>
         </div>
 
-        <div class="flex flex-col items-center gap-6 py-2 pb-6">
+        <div class="w-full overflow-x-clip flex flex-col items-center gap-6 py-2 pb-6">
           <!-- Unit 3: Bedah Multi-File -->
-          <div class="flex flex-col items-center -translate-x-6 sm:-translate-x-10">
+          <div class="flex flex-col items-center -translate-x-5 sm:-translate-x-8">
             {#if nextActiveNodeId === 'u3-l1'}
               <div class="mb-2 bg-white border-2 border-purple-200 shadow-xs rounded-xl px-4 py-1 text-[11px] font-black uppercase tracking-wider text-purple-600 animate-bounce">
                 BEDAH MULTI-FILE
@@ -1343,7 +1508,7 @@
             <button
               onclick={() => u3l1Unlocked && openPathLesson(curriculum.unit3)}
               disabled={!u3l1Unlocked}
-              title={u3l1Unlocked ? curriculum.unit3.subtitle : 'Selesaikan Unit 2 dulu'}
+              title={u3l1Unlocked ? `${curriculum.unit3.title} — ${curriculum.unit3.subtitle}` : 'Selesaikan Unit 2 dulu'}
               class="w-20 h-20 rounded-full border-b-[6px] flex items-center justify-center transition-all shadow-sm {u3l1Unlocked
                 ? u3l1Done
                   ? 'bg-[#58cc02] hover:bg-[#61e002] border-[#46a302] text-white cursor-pointer active:translate-y-1 active:border-b-0'
@@ -1364,8 +1529,8 @@
                 </svg>
               {/if}
             </button>
-            <span class="mt-2 text-xs font-black {u3l1Unlocked ? 'text-gray-700' : 'text-gray-400'}">
-              Level 6 • {curriculum.unit3.title}
+            <span class="mt-2 px-2 py-0.5 text-xs font-black text-center leading-tight max-w-[150px] sm:max-w-[175px] {u3l1Unlocked ? 'text-gray-700' : 'text-gray-400'}">
+              Lvl 6 • {summarizeLevelPoint(curriculum.unit3.title)}
             </span>
           </div>
 
@@ -1388,8 +1553,8 @@
                 <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
               </svg>
             </button>
-            <span class="mt-2 text-xs font-black {u3RepoUnlocked ? 'text-[#1cb0f6]' : 'text-gray-400'}">
-              Bedah Repo GitHub Kamu!
+            <span class="mt-2 px-2 py-0.5 text-xs font-black text-center leading-tight max-w-[165px] {u3RepoUnlocked ? 'text-[#1cb0f6]' : 'text-gray-400'}">
+              Bedah Repo GitHub
             </span>
           </div>
         </div>
@@ -1485,20 +1650,22 @@
             <button
               type="button"
               onclick={() => (leaderboardScope = 'global')}
-              class="py-2 px-3 rounded-xl text-xs font-black transition-all cursor-pointer {leaderboardScope === 'global'
+              class="py-2 px-3 rounded-xl text-xs font-black transition-all cursor-pointer inline-flex items-center justify-center gap-1.5 {leaderboardScope === 'global'
                 ? 'bg-white text-[#1899d6] shadow-xs border border-sky-200'
                 : 'text-gray-500 hover:text-gray-700'}"
             >
-              🌍 Global ({leaderboardScope === 'global' ? leaderboardEntries.length : Math.max(1, leaderboardDirectory.length)})
+              <FlatIcon name="globe" sizeClass="w-3.5 h-3.5" />
+              <span>Global ({leaderboardScope === 'global' ? leaderboardEntries.length : Math.max(1, leaderboardDirectory.length)})</span>
             </button>
             <button
               type="button"
               onclick={() => (leaderboardScope = 'friends')}
-              class="py-2 px-3 rounded-xl text-xs font-black transition-all cursor-pointer {leaderboardScope === 'friends'
+              class="py-2 px-3 rounded-xl text-xs font-black transition-all cursor-pointer inline-flex items-center justify-center gap-1.5 {leaderboardScope === 'friends'
                 ? 'bg-white text-[#58a700] shadow-xs border border-emerald-200'
                 : 'text-gray-500 hover:text-gray-700'}"
             >
-              👥 Teman ({friendsList.length + (isLoggedIn ? 1 : 0)})
+              <FlatIcon name="users" sizeClass="w-3.5 h-3.5" />
+              <span>Teman ({friendsList.length + (isLoggedIn ? 1 : 0)})</span>
             </button>
           </div>
 
@@ -1517,8 +1684,12 @@
               {#each leaderboardEntries as entry, i}
                 <div class="flex items-center justify-between gap-3 p-3.5 rounded-2xl border-2 {entry.isMe ? 'bg-[#ddf4ff] border-[#84d8ff]' : i === 0 && entry.weeklyXp > 0 ? 'bg-amber-50/70 border-amber-300' : 'bg-white border-gray-200'}">
                   <div class="flex items-center gap-3 min-w-0">
-                    <span class="w-8 text-center font-black text-sm shrink-0 {i === 0 ? 'text-amber-500 text-base' : i === 1 ? 'text-slate-500' : i === 2 ? 'text-orange-500' : 'text-gray-400'}">
-                      {i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`}
+                    <span class="w-8 flex items-center justify-center font-black text-sm shrink-0 {i === 0 ? 'text-amber-500' : i === 1 ? 'text-slate-400' : i === 2 ? 'text-orange-500' : 'text-gray-400'}">
+                      {#if i < 3}
+                        <FlatIcon name="medal" sizeClass="w-5 h-5" />
+                      {:else}
+                        #{i + 1}
+                      {/if}
                     </span>
                     <UserAvatar
                       src={entry.avatarUrl || undefined}
@@ -1571,13 +1742,8 @@
           {hearts}
           {energy}
           dailyStats={normalizedDailyStats}
-          {onAnswerOutcome}
-          {onRestoreHearts}
-          {onRefillEnergyWithDiamond}
           {onUseEnergyForHearts}
-          {onCompleteDailyChallenge}
           {onClaimQuestReward}
-          onClaimBonusChest={onClaimDailyBonusChest}
           onNavigateTab={(tab) => (activeTab = tab)}
         />
       {:else if activeTab === 'friends'}
@@ -1610,6 +1776,27 @@
           {onLoginGithub}
           onUnreadCountChange={(count) => (unreadFriendMessages = count)}
         />
+      {:else if activeTab === 'awards'}
+        <AwardsPanel
+          awards={userAwards}
+          onNavigateTab={(tab) => switchMainTab(tab)}
+        />
+      {:else if activeTab === 'subscription'}
+        <SubscriptionPanel
+          {isLoggedIn}
+          {xp}
+          effectiveWeekKey={weeklyXpWeekKey}
+          subscription={hyperSubscription}
+          familyMembership={hyperFamilyRecord}
+          {friendsList}
+          onActivatePlan={(planId) => {
+            void onActivateHyperPlan?.(planId);
+          }}
+          onUpdateFamilyMembers={(members) => onUpdateHyperFamilyMembers?.(members)}
+          onNavigateTab={(tab) => switchMainTab(tab)}
+          {onLoginGoogle}
+          {onLoginGithub}
+        />
       {:else if activeTab === 'profile'}
         {@const myTheme = buildDiscordThemeStyles(profileTheme)}
         <div
@@ -1618,8 +1805,9 @@
         >
           <!-- Banner Tema Profil (ala Discord) -->
           <div class="h-24 sm:h-28 px-6 pt-4 flex items-start justify-between relative" style="background: {myTheme.bannerGradient};">
-            <span class="px-2.5 py-1 rounded-full bg-black/20 text-white text-[10px] font-black uppercase tracking-wider">
-              🎨 {getThemePresetName(myTheme.theme)}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/20 text-white text-[10px] font-black uppercase tracking-wider">
+              <FlatIcon name="palette" sizeClass="w-3 h-3" />
+              <span>{getThemePresetName(myTheme.theme)}</span>
             </span>
             {#if isLoggedIn}
               <span class="px-2.5 py-1 rounded-full bg-white/90 text-[#58a700] text-[10px] font-black uppercase">
@@ -1668,16 +1856,21 @@
                       type="button"
                       disabled={profileAvatarUploading}
                       onclick={() => profileAvatarInputEl?.click()}
-                      class="px-3 py-1 rounded-xl border-2 border-[#1cb0f6] bg-sky-50 hover:bg-sky-100 text-[#1899d6] text-[11px] font-black cursor-pointer transition-colors disabled:opacity-60"
+                      class="px-3 py-1 rounded-xl border-2 border-[#1cb0f6] bg-sky-50 hover:bg-sky-100 text-[#1899d6] text-[11px] font-black cursor-pointer transition-colors disabled:opacity-60 inline-flex items-center gap-1.5"
                     >
-                      {profileAvatarUploading ? 'Memproses...' : '📷 Ubah Foto Profil'}
+                      <FlatIcon name="camera" sizeClass="w-3.5 h-3.5" />
+                      <span>{profileAvatarUploading ? 'Memproses...' : 'Ubah Foto Profil'}</span>
                     </button>
                     {#if onboardingProfile?.avatarMode === 'upload' && onboardingProfile?.avatarUrl}
                       <button
                         type="button"
                         onclick={() => {
                           profileAvatarError = '';
-                          onUpdateProfileAvatar('default', '');
+                          pendingAvatarChange = {
+                            mode: 'default',
+                            avatarUrl: '',
+                            label: 'Foto Profil Default'
+                          };
                           sound.playStep();
                         }}
                         class="px-2.5 py-1 rounded-xl border-2 border-gray-200 bg-white hover:bg-gray-100 text-gray-600 text-[11px] font-extrabold cursor-pointer transition-colors"
@@ -1709,20 +1902,12 @@
                     <span>Login Google</span>
                   </button>
                 {/if}
-                <button
-                  type="button"
-                  onclick={() => (onLoginGithub ? onLoginGithub() : openWorkspaceImportRepo())}
-                  class="duo-btn duo-blue px-3.5 py-2 text-xs gap-1.5"
-                >
-                  <svg class="w-4 h-4 shrink-0" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
-                  </svg>
-                  <span>Login GitHub</span>
-                </button>
               {:else}
-                <button onclick={openWorkspaceImportRepo} class="duo-btn duo-blue px-4 py-2 text-xs">
-                  {githubUser ? 'Kelola GitHub' : 'Hubungkan GitHub'}
-                </button>
+                {#if githubUser}
+                  <button onclick={openWorkspaceImportRepo} class="duo-btn duo-blue px-4 py-2 text-xs">
+                    Kelola GitHub
+                  </button>
+                {/if}
                 {#if onLogout}
                   <button type="button" onclick={onLogout} class="duo-btn duo-outline px-3 py-2 text-xs text-red-600 border-red-200">
                     Logout
@@ -1732,40 +1917,26 @@
             </div>
           </div>
 
-          <!-- GitHub Integration Status inside Profile -->
-          <div class="p-4 rounded-2xl border-2 border-gray-200 bg-gray-50/70 flex flex-wrap items-center justify-between gap-3">
-            <div class="flex items-center gap-3">
-              {#if githubUser}
+          {#if githubUser}
+            <!-- GitHub Integration Status inside Profile -->
+            <div class="p-4 rounded-2xl border-2 border-gray-200 bg-gray-50/70 flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
                 <UserAvatar src={githubUser.avatar_url} alt={githubUser.login} sizeClass="w-10 h-10" borderClass="border-2 border-[#58cc02]" />
                 <div>
                   <p class="text-xs font-black text-gray-800">GitHub Terhubung: @{githubUser.login}</p>
                   <p class="text-[11px] font-bold text-emerald-600">Akses import repository Public & Private aktif</p>
                 </div>
-              {:else}
-                <div class="w-10 h-10 rounded-full bg-gray-900 text-white flex items-center justify-center shrink-0">
-                  <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
-                </div>
-                <div>
-                  <p class="text-xs font-black text-gray-800">GitHub Belum Terhubung</p>
-                  <p class="text-[11px] font-bold text-gray-400">Hubungkan akun GitHub untuk import repo Public & Private</p>
-                </div>
-              {/if}
+              </div>
+              <button onclick={openWorkspaceImportRepo} class="duo-btn duo-outline px-3 py-1.5 text-xs bg-white">
+                Buka Repo
+              </button>
             </div>
-            <button onclick={openWorkspaceImportRepo} class="duo-btn duo-outline px-3 py-1.5 text-xs bg-white">
-              {githubUser ? 'Buka Repo' : 'Hubungkan'}
-            </button>
-          </div>
+          {/if}
 
           {#if isLoggedIn}
           {@const myDisplayedStreak = streak >= 3 ? streak : 0}
           {@const mySelectedLangs = (onboardingProfile?.usedLanguages && onboardingProfile.usedLanguages.length > 0 ? onboardingProfile.usedLanguages : [activeTrackLang]).filter((l) => l && l !== 'none')}
-          {@const myAchievements = computeUserAchievements({
-            xp,
-            streak,
-            completedLessons,
-            correctQuizzes,
-            hasGithub: Boolean(githubUser?.login)
-          })}
+          {@const unlockedProfileAwards = userAwards.filter((a) => a.unlocked)}
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div class="p-3.5 rounded-2xl border-2 border-gray-200 text-center bg-white">
               <p class="text-xl font-black text-orange-500 flex items-center justify-center gap-1.5">
@@ -1814,32 +1985,65 @@
             </div>
           </div>
 
-          <!-- Achievement -->
-          <div class="p-4 rounded-2xl border-2 border-gray-200 bg-white space-y-3">
-            <div class="flex items-center justify-between gap-2">
-              <h3 class="text-sm font-black text-gray-800">Achievement</h3>
-              <span class="text-xs font-black text-[#58a700]">
-                {myAchievements.filter((a) => a.unlocked).length} / {myAchievements.length} Terbuka
-              </span>
+          <!-- Penghargaan yang Didapatkan Pengguna -->
+          <div class="p-5 rounded-2xl border-2 border-gray-200 bg-white space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                  <FlatIcon name="medal" sizeClass="w-4 h-4" />
+                </span>
+                <h3 class="text-base font-black text-gray-800">Penghargaan</h3>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-black text-[#58a700]">
+                  {unlockedProfileAwards.length} / {userAwards.length} Dicapai
+                </span>
+                <button
+                  type="button"
+                  onclick={() => switchMainTab('awards')}
+                  class="text-xs font-black text-[#1cb0f6] hover:underline cursor-pointer"
+                >
+                  Lihat Semua →
+                </button>
+              </div>
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {#each myAchievements as ach}
-                <div class="p-3 rounded-2xl border-2 flex items-center gap-3 {ach.unlocked ? 'border-[#58cc02] bg-[#f7ffe5]' : 'border-gray-200 bg-gray-50 opacity-75'}">
-                  <div class="w-10 h-10 rounded-xl flex items-center justify-center text-lg shrink-0 {ach.unlocked ? 'bg-[#58cc02]/15' : 'bg-gray-200 grayscale'}">
-                    {ach.icon}
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <div class="flex items-center justify-between gap-1">
-                      <p class="text-xs font-black text-gray-800 truncate">{ach.title}</p>
-                      <span class="text-[10px] font-black shrink-0 {ach.unlocked ? 'text-[#58a700]' : 'text-gray-400'}">
-                        {ach.unlocked ? '✓' : ach.progressLabel}
-                      </span>
-                    </div>
-                    <p class="text-[11px] font-bold text-gray-500 leading-snug">{ach.description}</p>
-                  </div>
+
+            {#if unlockedProfileAwards.length === 0}
+              <div class="p-5 rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50/70 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p class="text-xs font-black text-gray-700">Belum ada penghargaan yang dicapai.</p>
+                  <p class="text-[11px] font-bold text-gray-400 mt-0.5">
+                    Buka menu Penghargaan untuk melihat daftar target dan cara mendapatkannya.
+                  </p>
                 </div>
-              {/each}
-            </div>
+                <button
+                  type="button"
+                  onclick={() => switchMainTab('awards')}
+                  class="duo-btn duo-blue px-4 py-2 text-xs shrink-0"
+                >
+                  Buka Penghargaan →
+                </button>
+              </div>
+            {:else}
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {#each unlockedProfileAwards as award}
+                  <div class="p-4 rounded-2xl border-2 border-[#58cc02] bg-[#f7ffe5] flex items-start gap-3.5">
+                    <div class="w-11 h-11 rounded-xl bg-[#58cc02]/15 text-[#58a700] flex items-center justify-center shrink-0">
+                      <FlatIcon name={award.icon} sizeClass="w-5 h-5" />
+                    </div>
+                    <div class="min-w-0 flex-1 space-y-1">
+                      <div class="flex items-center justify-between gap-2">
+                        <p class="text-sm font-black text-gray-800 leading-snug">{award.title}</p>
+                        <span class="px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-[10px] font-black text-[#58a700] shrink-0">
+                          Tercapai ✓
+                        </span>
+                      </div>
+                      <p class="text-xs font-bold text-gray-600 leading-snug">{award.summary}</p>
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {/if}
           </div>
 
           <div class="p-4 rounded-2xl border-2 border-gray-200 bg-white space-y-3">
@@ -2017,8 +2221,8 @@
   </main>
 
   <!-- ================= RIGHT SIDEBAR (STATS, GITHUB CARD, DAILY QUESTS) ================= -->
-  {#if activeTab !== 'workspace' && activeTab !== 'admin' && activeTab !== 'friends' && !(activeTab === 'learn' && activePathLesson)}
-  <aside class="hidden lg:flex lg:w-96 shrink-0 flex-col gap-5 py-6 pr-6">
+  {#if activeTab !== 'workspace' && activeTab !== 'admin' && activeTab !== 'friends' && activeTab !== 'subscription' && activeTab !== 'profile' && activeTab !== 'awards' && !(activeTab === 'learn' && activePathLesson)}
+  <aside class="hidden lg:flex lg:w-80 xl:w-96 shrink-0 flex-col gap-5 py-6 pr-4 xl:pr-6">
     <!-- Top Gamification Stats Row + Tombol Debug Ganti Hari -->
     <div class="space-y-2">
       <div class="flex items-center justify-end gap-4 px-2 py-1">
@@ -2028,15 +2232,15 @@
             <span>{streak}</span>
           </div>
         {/if}
-        <div class="flex items-center gap-1.5 font-black text-sm text-amber-500" title="Batre Energi">
+        <div class="flex items-center gap-1.5 font-black text-sm text-amber-500" title="Batre Energi (Maks. 25, refill tiap ganti hari)">
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M16 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2zm4 3v4h1a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1h-1zm-9.5-1.5L7.5 13H10l-.5 3.5 3-4.5H10l.5-3.5z"/></svg>
           <span>{energy}</span>
         </div>
-        <div class="flex items-center gap-1.5 font-black text-sm text-sky-500" title="Total EXP">
+        <div class="flex items-center gap-1.5 font-black text-sm text-sky-500" title="Total Diamond / EXP">
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12l4 6-10 12L2 9l4-6z"/></svg>
           <span>{xp}</span>
         </div>
-        <div class="flex items-center gap-1.5 font-black text-sm text-red-500" title="Nyawa">
+        <div class="flex items-center gap-1.5 font-black text-sm text-red-500" title="Nyawa (Maks. 5, refill tiap ganti hari)">
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
           <span>{hearts}</span>
         </div>
@@ -2047,10 +2251,11 @@
           <button
             type="button"
             onclick={triggerDebugNextDay}
-            class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border-2 border-amber-300 text-amber-800 text-[11px] font-black transition-colors cursor-pointer"
+            class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border-2 border-amber-300 text-amber-800 text-[11px] font-black transition-colors cursor-pointer inline-flex items-center gap-1.5"
             title="Simulasi pergantian hari ke jam 00:00 untuk menguji refill Batre Energi & Nyawa"
           >
-            🧪 Debug: Simulasi Ganti Hari (00:00)
+            <FlatIcon name="flask" sizeClass="w-3.5 h-3.5" />
+            <span>Debug: Simulasi Ganti Hari (00:00)</span>
           </button>
           {#if debugResetNotice}
             <p class="text-[11px] font-bold text-[#58a700] bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1 text-right">
@@ -2091,6 +2296,7 @@
       </button>
     </div>
 
+    {#if activeTab !== 'quests'}
     <!-- Card 2: Misi Harian (Tema aplikasi terang dengan tata letak Peti Misi Harian) -->
     <div class="duo-card p-5 bg-white">
       <div class="flex items-center justify-between mb-4">
@@ -2178,6 +2384,7 @@
         {claimableQuestsCount > 0 ? `Klaim ${claimableQuestsCount} Hadiah Misi!` : 'Buka Menu Misi Harian'}
       </button>
     </div>
+    {/if}
   </aside>
   {/if}
 
@@ -2200,6 +2407,10 @@
         </span>
       {/if}
     </button>
+    <button onclick={() => switchMainTab('awards')} class="flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'awards' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
+      <FlatIcon name="medal" sizeClass="w-6 h-6 {activeTab === 'awards' ? 'text-[#1cb0f6]' : 'text-amber-500'}" />
+      <span>Award</span>
+    </button>
     <button onclick={() => switchMainTab('friends')} class="relative flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'friends' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
       <img src={iconFriends} alt="" class="w-6 h-6 object-contain" />
       <span>Teman</span>
@@ -2207,6 +2418,15 @@
         <span class="absolute -top-0.5 right-0 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black leading-tight">
           {unreadFriendMessages}
         </span>
+      {/if}
+    </button>
+    <button onclick={() => switchMainTab('subscription')} class="relative flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'subscription' ? 'text-amber-600' : 'text-gray-400'}">
+      <svg class="w-6 h-6 {isHyperCodeActive ? 'text-amber-500' : ''}" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M5 16L3 6l5.5 4L12 4l3.5 6L21 6l-2 10H5zm0 2h14v2H5v-2z" />
+      </svg>
+      <span>Hyper</span>
+      {#if isHyperCodeActive}
+        <span class="absolute -top-0.5 right-0 w-2 h-2 rounded-full bg-amber-400 border border-white"></span>
       {/if}
     </button>
     <button onclick={() => switchMainTab('profile')} class="flex flex-col items-center gap-0.5 text-[10px] font-black {activeTab === 'profile' ? 'text-[#1cb0f6]' : 'text-gray-400'}">
@@ -2289,6 +2509,77 @@
             class="duo-btn duo-blue px-3 py-2 text-[11px]"
           >
             Cek
+          </button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  <!-- ================= POP-UP KONFIRMASI GANTI FOTO PROFIL ================= -->
+  {#if pendingAvatarChange}
+    {@const previewSrc =
+      pendingAvatarChange.mode === 'upload'
+        ? pendingAvatarChange.avatarUrl
+        : appUser?.photoURL || githubUser?.avatar_url || ''}
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-avatar-title"
+      class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+    >
+      <div class="duo-card max-w-sm w-full p-5 bg-white space-y-4 animate-pop">
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-2.5">
+            <span class="w-9 h-9 rounded-xl bg-sky-100 text-[#1899d6] flex items-center justify-center shrink-0">
+              <FlatIcon name="camera" sizeClass="w-4 h-4" />
+            </span>
+            <div>
+              <h3 id="confirm-avatar-title" class="text-sm font-black text-gray-800">
+                Konfirmasi Ganti Foto Profil
+              </h3>
+              <p class="text-[11px] font-bold text-gray-400 truncate max-w-[210px]">
+                {pendingAvatarChange.label}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onclick={() => (pendingAvatarChange = null)}
+            aria-label="Tutup konfirmasi ganti foto"
+            class="w-7 h-7 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 font-black text-xs flex items-center justify-center cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-sky-50/70 border-2 border-sky-100 flex flex-col items-center gap-2.5 text-center">
+          <UserAvatar
+            src={previewSrc}
+            alt="Preview foto profil baru"
+            sizeClass="w-20 h-20"
+            borderClass="border-4 border-white shadow-sm"
+          />
+          <p class="text-xs font-bold text-gray-600 leading-relaxed">
+            {pendingAvatarChange.mode === 'upload'
+              ? 'Yakin ingin mengganti foto profil kamu dengan gambar ini?'
+              : 'Yakin ingin mengembalikan foto profil ke gambar default?'}
+          </p>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-0.5">
+          <button
+            type="button"
+            onclick={() => (pendingAvatarChange = null)}
+            class="duo-btn duo-outline px-4 py-2 text-xs bg-white!"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            onclick={confirmPendingAvatarChange}
+            class="duo-btn duo-green px-4 py-2 text-xs"
+          >
+            Ya, Ganti Foto
           </button>
         </div>
       </div>

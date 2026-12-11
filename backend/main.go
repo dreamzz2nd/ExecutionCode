@@ -74,7 +74,7 @@ func main() {
 	mux.HandleFunc("/api/health", enableCORS(func(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, http.StatusOK, Response{
 			Success: true,
-			Message: "ExCode Go Backend is running smoothly! ⚡",
+			Message: "ExCode Go Backend is running smoothly!",
 			Data: map[string]any{
 				"timestamp": time.Now().Format(time.RFC3339),
 				"version":   "1.0.0",
@@ -132,6 +132,9 @@ func main() {
 	// 7. Daftar Teman, Status Online/Offline & Pesan Pribadi
 	registerFriendsRoutes(mux)
 
+	// 8. Langganan Hyper Code & Family
+	registerSubscriptionRoutes(mux)
+
 	server := &http.Server{
 		Addr:         ":" + port,
 		Handler:      mux,
@@ -139,7 +142,7 @@ func main() {
 		WriteTimeout: 10 * time.Second,
 	}
 
-	fmt.Printf("🚀 ExCode Backend Server berjalan di http://localhost:%s\n", port)
+	fmt.Printf("[SERVER] ExCode Backend Server berjalan di http://localhost:%s\n", port)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("Server error: %v", err)
 	}

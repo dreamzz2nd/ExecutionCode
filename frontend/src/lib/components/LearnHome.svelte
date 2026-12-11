@@ -8,6 +8,8 @@
   import iconProfile from '../../assets/icons/icon-6-profile.png';
   import iconFriends from '../../assets/icons/icon-7-friends.png';
   import iconAdmin from '../../assets/icons/icon-8-admin.png';
+  import iconAwards from '../../assets/icons/icon-9-awards.png';
+  import iconHypercode from '../../assets/icons/icon-10-hypercode.png';
   import ImportRepoPanel from './ImportRepoPanel.svelte';
   import WorkspaceHub from './WorkspaceHub.svelte';
   import AdminDashboard from './AdminDashboard.svelte';
@@ -1036,9 +1038,7 @@
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
         <span class="flex items-center gap-3.5 min-w-0">
-          <span class="w-7 h-7 rounded-lg {activeTab === 'awards' ? 'bg-[#1cb0f6] text-white' : 'bg-amber-50 text-amber-500'} flex items-center justify-center shrink-0">
-            <FlatIcon name="medal" sizeClass="w-4 h-4" />
-          </span>
+          <img src={iconAwards} alt="" class="w-7 h-7 object-contain shrink-0" />
           <span class="truncate">Penghargaan</span>
         </span>
         <span class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 text-[10px] font-black leading-none shrink-0">
@@ -1080,11 +1080,7 @@
             : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
         <span class="flex items-center gap-3.5 min-w-0">
-          <span class="w-7 h-7 rounded-lg {isHyperCodeActive ? 'bg-amber-400 text-white' : 'bg-amber-100 text-amber-600'} flex items-center justify-center shrink-0">
-            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M5 16L3 6l5.5 4L12 4l3.5 6L21 6l-2 10H5zm0 2h14v2H5v-2z" />
-            </svg>
-          </span>
+          <img src={iconHypercode} alt="" class="w-7 h-7 object-contain shrink-0" />
           <span class="truncate">Hyper Code</span>
         </span>
         {#if isHyperCodeActive}

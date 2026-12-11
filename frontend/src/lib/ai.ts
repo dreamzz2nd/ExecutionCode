@@ -40,11 +40,44 @@ export interface AiAnalyzePayload {
   explanation_style?: string;
 }
 
+function compactAiPayload(payload: AiAnalyzePayload): AiAnalyzePayload {
+  const MAX_CODE_CHARS = 24_000;
+  const MAX_FILES = 24;
+  const MAX_FILE_CHARS = 2_800;
+  const MAX_TOTAL_CHARS = 65_000;
+
+  let compactFiles: Array<{ path: string; content: string }> | undefined;
+  if (Array.isArray(payload.files) && payload.files.length > 0) {
+    let total = 0;
+    compactFiles = [];
+    // Prioritaskan file aktif dan file kecil-menengah (hindari file lock/bundle raksasa)
+    const sorted = [...payload.files].sort((a, b) => {
+      if (payload.active_file && a.path.endsWith(payload.active_file)) return -1;
+      if (payload.active_file && b.path.endsWith(payload.active_file)) return 1;
+      return a.path.length - b.path.length;
+    });
+    for (const f of sorted) {
+      if (compactFiles.length >= MAX_FILES || total >= MAX_TOTAL_CHARS) break;
+      const snippet = (f.content || '').slice(0, MAX_FILE_CHARS);
+      if (!snippet.trim()) continue;
+      compactFiles.push({ path: f.path, content: snippet });
+      total += snippet.length;
+    }
+  }
+
+  return {
+    ...payload,
+    code: payload.code ? payload.code.slice(0, MAX_CODE_CHARS) : undefined,
+    files: compactFiles
+  };
+}
+
 export async function analyzeCodeWithGemini(payload: AiAnalyzePayload): Promise<AiAnalysisResult> {
+  const safePayload = compactAiPayload(payload);
   const res = await fetch('/api/ai/analyze', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(safePayload)
   });
 
   const json = await res.json().catch(() => null);

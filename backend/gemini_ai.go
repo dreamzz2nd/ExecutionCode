@@ -616,7 +616,7 @@ func handleGeminiAnalyze(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req aiAnalyzeRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1024*1024)).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4*1024*1024)).Decode(&req); err != nil {
 		sendJSON(w, http.StatusBadRequest, Response{
 			Success: false,
 			Message: "Payload JSON analisis AI tidak valid",

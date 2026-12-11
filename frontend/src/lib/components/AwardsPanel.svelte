@@ -1,6 +1,24 @@
 <script lang="ts">
   import FlatIcon from './FlatIcon.svelte';
   import type { EvaluatedAward } from '../awards';
+  import iconBook from '../../assets/icons/awards/award-book.png';
+  import iconCrown from '../../assets/icons/awards/award-crown.png';
+  import iconDiamond from '../../assets/icons/awards/award-diamond.png';
+  import iconFlame from '../../assets/icons/awards/award-flame.png';
+  import iconGit from '../../assets/icons/awards/award-git.png';
+  import iconTarget from '../../assets/icons/awards/award-target.png';
+  import iconTerminal from '../../assets/icons/awards/award-terminal.png';
+
+  const AWARD_IMAGE_MAP: Record<string, string> = {
+    book: iconBook,
+    crown: iconCrown,
+    diamond: iconDiamond,
+    flame: iconFlame,
+    git: iconGit,
+    target: iconTarget,
+    bolt: iconTarget,
+    terminal: iconTerminal
+  };
 
   interface Props {
     awards: EvaluatedAward[];
@@ -99,8 +117,12 @@
           <div class="duo-card p-5 border-[#58cc02] bg-[#f7ffe5] space-y-4">
             <div class="flex items-start justify-between gap-3">
               <div class="flex items-start gap-3.5 min-w-0">
-                <div class="w-12 h-12 rounded-2xl bg-[#58cc02]/15 text-[#58a700] flex items-center justify-center shrink-0">
-                  <FlatIcon name={award.icon} sizeClass="w-6 h-6" />
+                <div class="w-12 h-12 rounded-2xl bg-[#58cc02]/15 text-[#58a700] flex items-center justify-center shrink-0 p-1.5">
+                  {#if AWARD_IMAGE_MAP[award.icon]}
+                    <img src={AWARD_IMAGE_MAP[award.icon]} alt="" class="w-full h-full object-contain" />
+                  {:else}
+                    <FlatIcon name={award.icon} sizeClass="w-6 h-6" />
+                  {/if}
                 </div>
                 <div class="min-w-0 space-y-1">
                   <div class="flex flex-wrap items-center gap-1.5">
@@ -164,8 +186,12 @@
           {@const pct = Math.min(100, Math.round((award.progress / Math.max(1, award.target)) * 100))}
           <div class="duo-card p-5 bg-white space-y-4">
             <div class="flex items-start gap-3.5">
-              <div class="w-12 h-12 rounded-2xl bg-gray-100 text-gray-500 flex items-center justify-center shrink-0">
-                <FlatIcon name={award.icon} sizeClass="w-6 h-6" />
+              <div class="w-12 h-12 rounded-2xl bg-gray-100 text-gray-500 flex items-center justify-center shrink-0 p-1.5">
+                {#if AWARD_IMAGE_MAP[award.icon]}
+                  <img src={AWARD_IMAGE_MAP[award.icon]} alt="" class="w-full h-full object-contain opacity-85" />
+                {:else}
+                  <FlatIcon name={award.icon} sizeClass="w-6 h-6" />
+                {/if}
               </div>
               <div class="min-w-0 flex-1 space-y-1">
                 <div class="flex flex-wrap items-center gap-1.5">

@@ -622,3 +622,41 @@ export function subscribeCloudHyperFamilyMembership(
     return () => {};
   }
 }
+
+export async function listCloudCustomQuestions<T extends { id: string }>(): Promise<T[] | null> {
+  try {
+    const q = query(collection(db, 'excode_custom_questions'), limit(300));
+    const snap = await getDocs(q);
+    const out: T[] = [];
+    snap.forEach((d) => {
+      const data = d.data() as T;
+      if (data && data.id) {
+        out.push(data);
+      }
+    });
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export async function upsertCloudCustomQuestion<T extends { id: string }>(question: T): Promise<boolean> {
+  if (!question?.id) return false;
+  try {
+    const ref = doc(db, 'excode_custom_questions', question.id);
+    await setDoc(ref, question, { merge: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteCloudCustomQuestion(questionId: string): Promise<boolean> {
+  if (!questionId) return false;
+  try {
+    await deleteDoc(doc(db, 'excode_custom_questions', questionId));
+    return true;
+  } catch {
+    return false;
+  }
+}

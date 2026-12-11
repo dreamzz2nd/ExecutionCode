@@ -79,6 +79,7 @@
     type LearningProgressState
   } from '../curriculum';
   import { evaluateUserAwards } from '../awards';
+  import { syncCustomQuestionsFromRemote } from '../customCurriculum';
   import {
     getExperienceLabel,
     getExplanationStyleLabel,
@@ -718,7 +719,17 @@
     return Array.from(set);
   });
 
-  const curriculum = $derived(getCurriculumForLanguage(activeTrackLang));
+  let customQuestionsVersion = $state(0);
+  const curriculum = $derived.by(() => {
+    customQuestionsVersion;
+    return getCurriculumForLanguage(activeTrackLang);
+  });
+
+  $effect(() => {
+    void syncCustomQuestionsFromRemote().then(() => {
+      customQuestionsVersion += 1;
+    });
+  });
   const u1l1Done = $derived(isNodeCompleted(learningProgress, activeTrackLang, 'u1-l1'));
   const u1l2Done = $derived(isNodeCompleted(learningProgress, activeTrackLang, 'u1-l2'));
   const u1l3Done = $derived(isNodeCompleted(learningProgress, activeTrackLang, 'u1-l3'));
@@ -2207,6 +2218,7 @@
             currentUserXp={xp}
             currentUserStreak={streak}
             {supportedLanguageCount}
+            onQuestionsChanged={() => (customQuestionsVersion += 1)}
           />
         {:else}
           <div class="duo-card p-8 text-center space-y-3 bg-white">

@@ -5,6 +5,7 @@ import {
   type Unit1LessonSpec
 } from './curriculumUnit1';
 import { expandQuestionsToTen } from './lessonQuestionBank';
+import { getCustomQuestionsForNode } from './customCurriculum';
 
 export type { LessonMaterialSection, Unit1LessonSpec };
 export type ChallengeKind = 'flow-quiz' | 'bug-hunt' | 'multi-file-flow';
@@ -3055,24 +3056,32 @@ export function getCurriculumForLanguage(langId: LanguageId): LanguageCurriculum
     ...base.unit3.questions
   ];
 
+  const u1l1Custom = getCustomQuestionsForNode(base.languageId, 'u1-l1');
+  const u1l2Custom = getCustomQuestionsForNode(base.languageId, 'u1-l2');
+  const u1l3Custom = getCustomQuestionsForNode(base.languageId, 'u1-l3');
+  const jumpCustom = getCustomQuestionsForNode(base.languageId, 'jump-gate');
+  const u2l1Custom = getCustomQuestionsForNode(base.languageId, 'u2-l1');
+  const u2l2Custom = getCustomQuestionsForNode(base.languageId, 'u2-l2');
+  const u3l1Custom = getCustomQuestionsForNode(base.languageId, 'u3-l1');
+
   const unit1: [Unit1LessonSpec, Unit1LessonSpec, Unit1LessonSpec] = [
     {
       ...base.unit1[0],
       xpReward: 45,
       minCorrectToPass: 6,
-      questions: expandQuestionsToTen(base.languageId, 'u1-l1', base.unit1[0].questions, languagePool)
+      questions: expandQuestionsToTen(base.languageId, 'u1-l1', [...u1l1Custom, ...base.unit1[0].questions], languagePool)
     },
     {
       ...base.unit1[1],
       xpReward: 45,
       minCorrectToPass: 6,
-      questions: expandQuestionsToTen(base.languageId, 'u1-l2', base.unit1[1].questions, languagePool)
+      questions: expandQuestionsToTen(base.languageId, 'u1-l2', [...u1l2Custom, ...base.unit1[1].questions], languagePool)
     },
     {
       ...base.unit1[2],
       xpReward: 45,
       minCorrectToPass: 6,
-      questions: expandQuestionsToTen(base.languageId, 'u1-l3', base.unit1[2].questions, languagePool)
+      questions: expandQuestionsToTen(base.languageId, 'u1-l3', [...u1l3Custom, ...base.unit1[2].questions], languagePool)
     }
   ];
 
@@ -3083,7 +3092,7 @@ export function getCurriculumForLanguage(langId: LanguageId): LanguageCurriculum
     questions: expandQuestionsToTen(
       base.languageId,
       'jump-gate',
-      [...base.unit2[0].questions, ...base.unit2[1].questions],
+      [...jumpCustom, ...base.unit2[0].questions, ...base.unit2[1].questions],
       languagePool
     )
   };
@@ -3093,13 +3102,13 @@ export function getCurriculumForLanguage(langId: LanguageId): LanguageCurriculum
       ...base.unit2[0],
       xpReward: 45,
       minCorrectToPass: 6,
-      questions: expandQuestionsToTen(base.languageId, 'u2-l1', base.unit2[0].questions, languagePool)
+      questions: expandQuestionsToTen(base.languageId, 'u2-l1', [...u2l1Custom, ...base.unit2[0].questions], languagePool)
     },
     {
       ...base.unit2[1],
       xpReward: 45,
       minCorrectToPass: 6,
-      questions: expandQuestionsToTen(base.languageId, 'u2-l2', base.unit2[1].questions, languagePool)
+      questions: expandQuestionsToTen(base.languageId, 'u2-l2', [...u2l2Custom, ...base.unit2[1].questions], languagePool)
     }
   ];
 
@@ -3107,7 +3116,7 @@ export function getCurriculumForLanguage(langId: LanguageId): LanguageCurriculum
     ...base.unit3,
     xpReward: 45,
     minCorrectToPass: 6,
-    questions: expandQuestionsToTen(base.languageId, 'u3-l1', base.unit3.questions, languagePool)
+    questions: expandQuestionsToTen(base.languageId, 'u3-l1', [...u3l1Custom, ...base.unit3.questions], languagePool)
   };
 
   return {

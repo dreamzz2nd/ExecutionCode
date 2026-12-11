@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import LandingPage from './lib/components/LandingPage.svelte';
   import OnboardingWizard from './lib/components/OnboardingWizard.svelte';
   import LearnHome, { type HomeTab } from './lib/components/LearnHome.svelte';
@@ -7,6 +7,7 @@
   import CodeViewer from './lib/components/CodeViewer.svelte';
   import OneCompilerConsole from './lib/components/OneCompilerConsole.svelte';
   import BottomBar from './lib/components/BottomBar.svelte';
+  import momoImg from './assets/momo.png';
 
   import { SAMPLE_CODES } from './lib/data';
   import { buildUniversalTrace } from './lib/engine';
@@ -502,6 +503,12 @@
   let userRole = $state<UserRole>('user');
   let landingAuthLoading: 'google' | 'github' | null = $state(null);
   let landingAuthError = $state('');
+  let importLoadingState = $state<{
+    projectName: string;
+    fileCount: number;
+    stageLabel: string;
+    progressPercent: number;
+  } | null>(null);
 
   // Evaluasi Step Aktif
   let activeStepData = $derived(
@@ -1534,6 +1541,54 @@
     }
   }
 
+  async function prepareImportedProjectWithAi(newProj: ExCodeProject, shouldAnalyzeProject: boolean) {
+    const fileCount = newProj.nodes.filter((n) => n.type === 'file').length;
+
+    importLoadingState = {
+      projectName: newProj.name,
+      fileCount,
+      stageLabel: 'Menyiapkan struktur file & workspace...',
+      progressPercent: 25
+    };
+
+    // Buka state proyek di memori terlebih dahulu agar rawCode & executionTrace siap, tanpa langsung pindah view
+    handleOpenProject(newProj.id, false);
+    await tick();
+    consolePanelTab = 'ai';
+    isConsoleOpen = true;
+
+    const targetFingerprint = computeProjectLogicFingerprint(newProj.nodes);
+    const alreadyAnalyzed = aiAnalysisByProject[newProj.id]?.analyzed_fingerprint === targetFingerprint;
+
+    importLoadingState = {
+      projectName: newProj.name,
+      fileCount,
+      stageLabel: 'Momo & Gemini AI sedang membedah arsitektur proyek & blok kode...',
+      progressPercent: 65
+    };
+
+    // Jalankan analisis proyek & pre-warm blok kode file utama secara paralel (tetap hemat token via cache & fingerprint)
+    const tasks: Promise<unknown>[] = [ensureAiBlocksAroundStep(0)];
+    if (shouldAnalyzeProject && !alreadyAnalyzed) {
+      tasks.push(runAiAnalysis('repo', newProj));
+    }
+
+    await Promise.race([
+      Promise.allSettled(tasks),
+      new Promise<void>((resolve) => setTimeout(resolve, 18000))
+    ]);
+
+    importLoadingState = {
+      projectName: newProj.name,
+      fileCount,
+      stageLabel: 'Selesai! Membuka editor Bedah Kode...',
+      progressPercent: 100
+    };
+
+    activeView = 'lesson';
+    importLoadingState = null;
+  }
+
   function handleImportLocalProject(files: ValidatedLocalFile[], projectName?: string) {
     const built = buildTreeNodesFromFiles(files);
     if (!built) return;
@@ -1553,11 +1608,7 @@
     };
 
     projects = [newProj, ...projects];
-    handleOpenProject(newProj.id);
-    if (fileCount > 1) {
-      consolePanelTab = 'ai';
-      void runAiAnalysis('repo', newProj);
-    }
+    void prepareImportedProjectWithAi(newProj, fileCount > 1);
   }
 
   function handleImportFullRepo(fullName: string, files: ImportedRepoFile[]) {
@@ -1577,9 +1628,7 @@
     };
 
     projects = [newProj, ...projects.filter((p) => p.id !== newProj.id)];
-    handleOpenProject(newProj.id);
-    consolePanelTab = 'ai';
-    void runAiAnalysis('repo', newProj);
+    void prepareImportedProjectWithAi(newProj, true);
   }
 
   function formatAuthError(code: string): string {
@@ -2474,5 +2523,38 @@
       onPrev={handlePrevStep}
       onNext={handleNextStep}
     />
+  </div>
+{/if}
+
+{#if importLoadingState}
+  <div class="fixed inset-0 z-50 bg-white/95 backdrop-blur-xs flex items-center justify-center p-6">
+    <div class="duo-card max-w-md w-full p-6 bg-white text-center space-y-4">
+      <div class="w-20 h-20 mx-auto rounded-3xl bg-amber-50 border-2 border-amber-200 border-b-4 flex items-center justify-center p-2 animate-bounce">
+        <img src={momoImg} alt="Momo membedah repo" class="w-full h-full object-contain select-none" />
+      </div>
+
+      <div class="space-y-1">
+        <p class="text-[11px] font-black uppercase tracking-wider text-[#58cc02]">
+          Menyiapkan Bedah Kode AI
+        </p>
+        <h2 class="text-lg font-black text-gray-800 truncate">
+          {importLoadingState.projectName}
+        </h2>
+        <p class="text-xs font-bold text-gray-500">
+          {importLoadingState.stageLabel}
+        </p>
+      </div>
+
+      <div class="w-full h-3 bg-gray-200 rounded-full overflow-hidden">
+        <div
+          class="h-full bg-[#1cb0f6] rounded-full transition-all duration-500 ease-out"
+          style="width: {importLoadingState.progressPercent}%"
+        ></div>
+      </div>
+
+      <p class="text-[11px] font-bold text-gray-400">
+        {importLoadingState.fileCount} file • Hasil AI otomatis di-cache agar ringan & hemat token
+      </p>
+    </div>
   </div>
 {/if}

@@ -17,6 +17,7 @@
     type UserRole
   } from '../admin';
   import type { ExCodeProject } from '../types';
+  import AdminQuestionManager from './AdminQuestionManager.svelte';
 
   interface Props {
     projects: ExCodeProject[];
@@ -28,6 +29,7 @@
     currentUserXp?: number;
     currentUserStreak?: number;
     supportedLanguageCount: number;
+    onQuestionsChanged?: () => void;
   }
 
   let {
@@ -39,7 +41,8 @@
     currentUserProvider = 'google',
     currentUserXp = 0,
     currentUserStreak = 0,
-    supportedLanguageCount
+    supportedLanguageCount,
+    onQuestionsChanged
   }: Props = $props();
 
   let overview = $state<AdminOverview | null>(null);
@@ -601,6 +604,14 @@
       </table>
     </div>
   </div>
+
+  <!-- Bank Soal & Kurikulum Belajar -->
+  <AdminQuestionManager
+    {currentUserEmail}
+    {currentGithubLogin}
+    {onQuestionsChanged}
+    onAudit={recordAudit}
+  />
 
   <!-- Server Status & Audit Log -->
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">

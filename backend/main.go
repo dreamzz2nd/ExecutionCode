@@ -134,6 +134,8 @@ func main() {
 
 	// 8. Langganan Hyper Code & Family
 	registerSubscriptionRoutes(mux)
+	// 8. Manajemen Soal Kurikulum Custom oleh Admin
+	registerCurriculumRoutes(mux)
 
 	server := &http.Server{
 		Addr:         ":" + port,

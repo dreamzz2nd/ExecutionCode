@@ -1712,6 +1712,35 @@
     activeView = 'onboarding';
   }
 
+  function handleUpdateProfileNickname(nickname: string, updatedAt: number) {
+    const cleanNick = nickname.trim().slice(0, 24);
+    if (!cleanNick) return;
+    const nextProfile: UserOnboardingProfile = onboardingProfile
+      ? {
+          ...onboardingProfile,
+          nickname: cleanNick,
+          nicknameUpdatedAt: updatedAt
+        }
+      : {
+          experienceLevel: 'dasar',
+          usedLanguages: [activeTrackLang],
+          favoriteLanguage: activeTrackLang,
+          mainGoal: 'paham_alur',
+          explanationStyle: 'santai_analogi',
+          nickname: cleanNick,
+          nicknameUpdatedAt: updatedAt,
+          avatarMode: appUser?.provider === 'google' ? 'google' : 'default',
+          avatarUrl: '',
+          completedAt: Date.now()
+        };
+    onboardingProfile = nextProfile;
+    try {
+      localStorage.setItem(`${ONBOARDING_STORAGE_PREFIX}${currentAccountScope}`, JSON.stringify(nextProfile));
+    } catch {
+      // abaikan
+    }
+  }
+
   function handleUpdateProfileAvatar(mode: 'upload' | 'default', avatarUrl: string) {
     const fallbackNickname =
       onboardingProfile?.nickname ||
@@ -2455,6 +2484,7 @@
     onChangeTrackLang={(langId) => (activeTrackLang = langId)}
     onChangeProfileTheme={(nextTheme) => (profileTheme = normalizeProfileTheme(nextTheme))}
     onUpdateProfileAvatar={handleUpdateProfileAvatar}
+    onUpdateProfileNickname={handleUpdateProfileNickname}
     onAnswerOutcome={handlePathAnswerOutcome}
     onRestoreHearts={() => (hearts = 5)}
     onRefillEnergyWithDiamond={handleRefillEnergyWithDiamond}

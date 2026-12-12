@@ -127,7 +127,7 @@ export const USERNAME_CHANGE_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 export interface UserProfileMeta {
   username?: string;
   bio?: string;
-  usernameUpdatedAt?: number;
+  nicknameUpdatedAt?: number;
 }
 
 export function loadUserProfileMeta(scope: string): UserProfileMeta {

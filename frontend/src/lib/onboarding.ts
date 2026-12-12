@@ -17,6 +17,7 @@ export interface UserOnboardingProfile {
   mainGoal: LearningGoal;
   explanationStyle: ExplanationStyle;
   nickname?: string;
+  nicknameUpdatedAt?: number;
   avatarMode?: AvatarMode;
   avatarUrl?: string;
   completedAt: number;

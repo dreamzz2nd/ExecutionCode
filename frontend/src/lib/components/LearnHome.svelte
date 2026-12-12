@@ -50,7 +50,6 @@
     registerAndHeartbeatUser,
     resolveFriendshipsSnapshot,
     respondRealFriendRequest,
-    sanitizeUsername,
     saveLocalMessageForPair,
     saveSharedUser,
     saveUserProfileMeta,
@@ -151,6 +150,7 @@
     onChangeTrackLang: (langId: LanguageId) => void;
     onChangeProfileTheme?: (theme: ProfileThemeConfig) => void;
     onUpdateProfileAvatar?: (mode: 'upload' | 'default', avatarUrl: string) => void;
+    onUpdateProfileNickname?: (nickname: string, updatedAt: number) => void;
     onAnswerOutcome: (correct: boolean, isWarmupUnit1: boolean) => void;
     onRestoreHearts: () => void;
     onRefillEnergyWithDiamond?: () => boolean;
@@ -224,6 +224,7 @@
     onChangeTrackLang,
     onChangeProfileTheme,
     onUpdateProfileAvatar,
+    onUpdateProfileNickname,
     onAnswerOutcome,
     onRestoreHearts,
     onRefillEnergyWithDiamond,
@@ -283,23 +284,21 @@
     label: string;
   } | null>(null);
   let profileMetaTick = $state(0);
-  let showEditUsernameModal = $state(false);
-  let usernameInput = $state('');
-  let usernameError = $state('');
-  let usernameSuccessNotice = $state('');
+  let showEditNicknameModal = $state(false);
+  let nicknameInput = $state('');
+  let nicknameError = $state('');
+  let nicknameSuccessNotice = $state('');
 
   const currentProfileMeta = $derived.by(() => {
     void profileMetaTick;
     return loadUserProfileMeta(accountScope);
   });
 
-  const currentProfileUsername = $derived.by(() => {
-    const displayName = primaryAccount?.name || 'Pengguna ExCode';
-    return (
-      currentProfileMeta.username ||
-      deriveDefaultUsername(displayName, appUser?.email || '', githubUser?.login || '', accountScope)
-    );
-  });
+  const currentProfileNickname = $derived(
+    onboardingProfile?.nickname?.trim() ||
+      appUser?.displayName ||
+      (githubUser ? `@${githubUser.login}` : 'Pembelajar ExCode')
+  );
 
   const effectiveNowMs = $derived.by(() => {
     void debugDayOffset;
@@ -307,49 +306,63 @@
     return Date.now() + debugDayOffset * 86_400_000;
   });
 
-  const usernameCooldown = $derived(
-    getUsernameChangeCooldown(currentProfileMeta.usernameUpdatedAt, effectiveNowMs)
+  const nicknameCooldown = $derived(
+    getUsernameChangeCooldown(
+      onboardingProfile?.nicknameUpdatedAt ?? currentProfileMeta.nicknameUpdatedAt,
+      effectiveNowMs
+    )
   );
 
-  function openEditUsernameModal() {
-    usernameError = '';
-    usernameSuccessNotice = '';
-    usernameInput = currentProfileUsername;
-    showEditUsernameModal = true;
+  function openEditNicknameModal() {
+    nicknameError = '';
+    nicknameSuccessNotice = '';
+    nicknameInput = onboardingProfile?.nickname?.trim() || currentProfileNickname;
+    showEditNicknameModal = true;
     sound.playStep();
   }
 
-  function handleSaveUsernameChange() {
+  function handleSaveNicknameChange() {
     if (!isLoggedIn || accountScope === 'guest') return;
     const latestMeta = loadUserProfileMeta(accountScope);
     const nowMs = Date.now() + debugDayOffset * 86_400_000;
-    const cooldown = getUsernameChangeCooldown(latestMeta.usernameUpdatedAt, nowMs);
+    const lastChangedAt = onboardingProfile?.nicknameUpdatedAt ?? latestMeta.nicknameUpdatedAt;
+    const cooldown = getUsernameChangeCooldown(lastChangedAt, nowMs);
     if (!cooldown.canChange) {
-      usernameError = `Username hanya dapat diubah 1 minggu sekali. Coba lagi dalam ${cooldown.remainingLabel}.`;
+      nicknameError = `Nickname hanya dapat diubah 1 minggu sekali. Coba lagi dalam ${cooldown.remainingLabel}.`;
       sound.playError();
       return;
     }
 
-    const cleaned = sanitizeUsername(usernameInput);
-    if (cleaned.length < 3) {
-      usernameError = 'Username minimal 3 karakter (huruf kecil, angka, titik, atau garis bawah).';
+    const trimmed = nicknameInput.trim();
+    if (!trimmed) {
+      nicknameError = 'Nickname wajib diisi ya!';
       sound.playError();
       return;
     }
-    if (cleaned === currentProfileUsername) {
-      usernameError = 'Masukkan username baru yang berbeda dari username saat ini.';
+    if (trimmed.length < 3) {
+      nicknameError = 'Nickname minimal 3 karakter.';
+      sound.playError();
+      return;
+    }
+    if (trimmed.length > 24) {
+      nicknameError = 'Nickname maksimal 24 karakter.';
+      sound.playError();
+      return;
+    }
+    if (trimmed === currentProfileNickname) {
+      nicknameError = 'Masukkan nickname baru yang berbeda dari nickname saat ini.';
       sound.playError();
       return;
     }
 
+    onUpdateProfileNickname?.(trimmed, nowMs);
     saveUserProfileMeta(accountScope, {
       ...latestMeta,
-      username: cleaned,
-      usernameUpdatedAt: nowMs
+      nicknameUpdatedAt: nowMs
     });
     profileMetaTick += 1;
-    showEditUsernameModal = false;
-    usernameSuccessNotice = `Username berhasil diubah menjadi @${cleaned}. Perubahan berikutnya tersedia 7 hari lagi.`;
+    showEditNicknameModal = false;
+    nicknameSuccessNotice = `Nickname berhasil diubah menjadi "${trimmed}". Perubahan berikutnya tersedia 7 hari lagi.`;
     sound.playSuccess();
     void syncPresenceHeartbeat();
   }
@@ -1969,14 +1982,9 @@
                     </span>
                   {/if}
                 </div>
-                {#if isLoggedIn || primaryAccount?.subLabel}
+                {#if primaryAccount?.subLabel}
                   <p class="text-xs font-bold text-gray-500">
-                    {#if isLoggedIn}
-                      <span class="text-[#1899d6] font-black">@{currentProfileUsername}</span>
-                      {#if primaryAccount?.subLabel} • {primaryAccount.subLabel}{/if}
-                    {:else if primaryAccount?.subLabel}
-                      {primaryAccount.subLabel}
-                    {/if}
+                    {primaryAccount.subLabel}
                   </p>
                 {/if}
                 {#if isLoggedIn && onUpdateProfileAvatar}
@@ -1992,14 +2000,14 @@
                     </button>
                     <button
                       type="button"
-                      onclick={openEditUsernameModal}
+                      onclick={openEditNicknameModal}
                       class="px-3 py-1 rounded-xl border-2 border-gray-200 bg-white hover:bg-gray-100 text-gray-700 text-[11px] font-black cursor-pointer transition-colors inline-flex items-center gap-1.5"
-                      title={usernameCooldown.canChange
-                        ? 'Ubah username (1 minggu sekali)'
-                        : `Dapat diubah lagi dalam ${usernameCooldown.remainingLabel}`}
+                      title={nicknameCooldown.canChange
+                        ? 'Ubah nickname (1 minggu sekali)'
+                        : `Dapat diubah lagi dalam ${nicknameCooldown.remainingLabel}`}
                     >
                       <FlatIcon name="user" sizeClass="w-3.5 h-3.5 text-gray-500" />
-                      <span>Ubah Username</span>
+                      <span>Ubah Nickname</span>
                     </button>
                     {#if onboardingProfile?.avatarMode === 'upload' && onboardingProfile?.avatarUrl}
                       <button
@@ -2022,8 +2030,8 @@
                   {#if profileAvatarError}
                     <p class="text-[11px] font-bold text-rose-500">{profileAvatarError}</p>
                   {/if}
-                  {#if usernameSuccessNotice}
-                    <p class="text-[11px] font-bold text-[#58a700]">{usernameSuccessNotice}</p>
+                  {#if nicknameSuccessNotice}
+                    <p class="text-[11px] font-bold text-[#58a700]">{nicknameSuccessNotice}</p>
                   {/if}
                 {/if}
               </div>
@@ -2731,13 +2739,12 @@
     </div>
   {/if}
 
-  <!-- ================= POP-UP UBAH USERNAME (1 MINGGU SEKALI) ================= -->
-  {#if showEditUsernameModal}
-    {@const previewClean = sanitizeUsername(usernameInput)}
+  <!-- ================= POP-UP UBAH NICKNAME (1 MINGGU SEKALI) ================= -->
+  {#if showEditNicknameModal}
     <div
       role="dialog"
       aria-modal="true"
-      aria-labelledby="edit-username-title"
+      aria-labelledby="edit-nickname-title"
       class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4"
     >
       <div class="duo-card max-w-sm w-full p-5 bg-white space-y-4 animate-pop">
@@ -2747,18 +2754,18 @@
               <FlatIcon name="user" sizeClass="w-4 h-4" />
             </span>
             <div>
-              <h3 id="edit-username-title" class="text-sm font-black text-gray-800">
-                Ubah Username
+              <h3 id="edit-nickname-title" class="text-sm font-black text-gray-800">
+                Ubah Nickname
               </h3>
               <p class="text-[11px] font-bold text-gray-400">
-                Saat ini: @{currentProfileUsername}
+                Saat ini: {currentProfileNickname}
               </p>
             </div>
           </div>
           <button
             type="button"
-            onclick={() => (showEditUsernameModal = false)}
-            aria-label="Tutup ubah username"
+            onclick={() => (showEditNicknameModal = false)}
+            aria-label="Tutup ubah nickname"
             class="w-7 h-7 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 font-black text-xs flex items-center justify-center cursor-pointer"
           >
             ✕
@@ -2766,49 +2773,49 @@
         </div>
 
         <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800 leading-relaxed">
-          {#if usernameCooldown.canChange}
-            Username hanya dapat diubah <strong>1 minggu sekali</strong> (setiap 7 hari).
+          {#if nicknameCooldown.canChange}
+            Nickname hanya dapat diubah <strong>1 minggu sekali</strong> (setiap 7 hari).
           {:else}
-            Kamu sudah mengubah username minggu ini. Dapat diubah lagi dalam <strong>{usernameCooldown.remainingLabel}</strong>.
+            Kamu sudah mengubah nickname minggu ini. Dapat diubah lagi dalam <strong>{nicknameCooldown.remainingLabel}</strong>.
           {/if}
         </div>
 
         <div class="space-y-1.5">
-          <label for="profile-username-input" class="block text-xs font-black text-gray-700">
-            Username Baru
+          <label for="profile-nickname-input" class="block text-xs font-black text-gray-700">
+            Nickname Baru
           </label>
           <input
-            id="profile-username-input"
+            id="profile-nickname-input"
             type="text"
-            bind:value={usernameInput}
-            disabled={!usernameCooldown.canChange}
-            maxlength="28"
-            placeholder="contoh: rafi_coder"
+            bind:value={nicknameInput}
+            disabled={!nicknameCooldown.canChange}
+            maxlength="24"
+            placeholder="contoh: Rafi Pratama"
             class="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 bg-gray-50 text-sm font-bold text-gray-800 focus:outline-none focus:border-[#1cb0f6] focus:bg-white disabled:opacity-60"
           />
           <p class="text-[11px] font-bold text-gray-400">
-            Preview: <span class="text-[#1899d6]">@{previewClean || '...'}</span> (huruf kecil, angka, titik, strip, garis bawah)
+            Panjang 3–24 karakter.
           </p>
-          {#if usernameError}
-            <p class="text-xs font-bold text-rose-500">{usernameError}</p>
+          {#if nicknameError}
+            <p class="text-xs font-bold text-rose-500">{nicknameError}</p>
           {/if}
         </div>
 
         <div class="flex items-center justify-end gap-2 pt-0.5">
           <button
             type="button"
-            onclick={() => (showEditUsernameModal = false)}
+            onclick={() => (showEditNicknameModal = false)}
             class="duo-btn duo-outline px-4 py-2 text-xs bg-white!"
           >
             Batal
           </button>
           <button
             type="button"
-            disabled={!usernameCooldown.canChange}
-            onclick={handleSaveUsernameChange}
+            disabled={!nicknameCooldown.canChange}
+            onclick={handleSaveNicknameChange}
             class="duo-btn duo-blue px-4 py-2 text-xs"
           >
-            Simpan Username
+            Simpan Nickname
           </button>
         </div>
       </div>

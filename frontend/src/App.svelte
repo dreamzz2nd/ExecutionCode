@@ -2289,7 +2289,7 @@
           snapshotProgress,
           snapshotGamification
         );
-      }, 1200);
+      }, 450);
     }
   });
 

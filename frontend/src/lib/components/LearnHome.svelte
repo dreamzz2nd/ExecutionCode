@@ -916,7 +916,7 @@
       onboardingProfile?.avatarMode === 'upload' && onboardingProfile?.avatarUrl
         ? onboardingProfile.avatarUrl
         : onboardingProfile?.avatarMode === 'default'
-          ? ''
+          ? onboardingProfile?.avatarUrl || ''
           : null;
 
     if (appUser) {

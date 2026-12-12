@@ -148,52 +148,90 @@ export function formatFirebaseAuthError(err: any): string {
   }
 }
 
-export async function loadAccountWorkspaceFromCloud(uid: string): Promise<{
+type AccountWorkspaceData = {
   projects: any[];
   aiAnalyses?: Record<string, any>;
   onboardingProfile?: any;
   learningProgress?: any;
   gamification?: Record<string, any>;
-} | null> {
-  if (!uid) return null;
-  const scope = `uid:${uid}`;
+};
 
-  const mysqlPromise = fetch(`/api/account/workspace?scope=${encodeURIComponent(scope)}`)
-    .then(async (res) => {
-      if (!res.ok) return null;
-      const json = await res.json().catch(() => null);
-      return json?.success && json.data && typeof json.data === 'object' ? json.data : null;
-    })
-    .catch(() => null);
+const accountWorkspaceCache = new Map<string, { ts: number; data: AccountWorkspaceData }>();
+const inFlightWorkspaceLoads = new Map<string, Promise<AccountWorkspaceData | null>>();
+const lastSavedWorkspaceDigest = new Map<string, string>();
+const WORKSPACE_CACHE_TTL_MS = 15_000;
 
-  const cloudPromise = (async () => {
-    try {
-      const ref = doc(db, 'excode_workspaces', uid);
-      const snap = await getDoc(ref);
-      return snap.exists() ? snap.data() : null;
-    } catch {
-      return null;
-    }
-  })();
-
-  const [mysqlData, cloudData] = await Promise.all([mysqlPromise, cloudPromise]);
-  const data = mysqlData || cloudData;
-  if (!data) return null;
-
+function normalizeWorkspaceData(data: any): AccountWorkspaceData | null {
+  if (!data || typeof data !== 'object') return null;
   const hasProjects = Array.isArray(data?.projects);
   const hasOnboarding = data?.onboardingProfile && typeof data.onboardingProfile === 'object';
   const hasProgress = data?.learningProgress && typeof data.learningProgress === 'object';
   const hasGamification = data?.gamification && typeof data.gamification === 'object';
-  if (hasProjects || hasOnboarding || hasProgress || hasGamification) {
-    return {
-      projects: hasProjects ? data.projects : [],
-      aiAnalyses: data.aiAnalyses && typeof data.aiAnalyses === 'object' ? data.aiAnalyses : undefined,
-      onboardingProfile: hasOnboarding ? data.onboardingProfile : undefined,
-      learningProgress: hasProgress ? data.learningProgress : undefined,
-      gamification: hasGamification ? data.gamification : undefined
-    };
+  if (!hasProjects && !hasOnboarding && !hasProgress && !hasGamification) return null;
+  return {
+    projects: hasProjects ? data.projects : [],
+    aiAnalyses: data.aiAnalyses && typeof data.aiAnalyses === 'object' ? data.aiAnalyses : undefined,
+    onboardingProfile: hasOnboarding ? data.onboardingProfile : undefined,
+    learningProgress: hasProgress ? data.learningProgress : undefined,
+    gamification: hasGamification ? data.gamification : undefined
+  };
+}
+
+export async function loadAccountWorkspaceFromCloud(uid: string): Promise<AccountWorkspaceData | null> {
+  if (!uid) return null;
+  const cached = accountWorkspaceCache.get(uid);
+  if (cached && Date.now() - cached.ts < WORKSPACE_CACHE_TTL_MS) {
+    return cached.data;
   }
-  return null;
+  const existingInFlight = inFlightWorkspaceLoads.get(uid);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  const scope = `uid:${uid}`;
+  const loadPromise = (async (): Promise<AccountWorkspaceData | null> => {
+    const mysqlPromise = fetch(`/api/account/workspace?scope=${encodeURIComponent(scope)}`)
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const json = await res.json().catch(() => null);
+        return json?.success ? normalizeWorkspaceData(json.data) : null;
+      })
+      .catch(() => null);
+
+    // Fast path: langsung pakai hasil MySQL tanpa menunggu Firestore jika sudah ada datanya
+    const mysqlData = await mysqlPromise;
+    if (mysqlData) {
+      accountWorkspaceCache.set(uid, { ts: Date.now(), data: mysqlData });
+      return mysqlData;
+    }
+
+    // Fallback ke Firestore dengan timeout singkat (1.5 detik) jika MySQL belum punya data
+    const cloudData = await Promise.race([
+      (async () => {
+        try {
+          const ref = doc(db, 'excode_workspaces', uid);
+          const snap = await getDoc(ref);
+          return snap.exists() ? normalizeWorkspaceData(snap.data()) : null;
+        } catch {
+          return null;
+        }
+      })(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500))
+    ]);
+
+    if (cloudData) {
+      accountWorkspaceCache.set(uid, { ts: Date.now(), data: cloudData });
+      return cloudData;
+    }
+    return null;
+  })();
+
+  inFlightWorkspaceLoads.set(uid, loadPromise);
+  try {
+    return await loadPromise;
+  } finally {
+    inFlightWorkspaceLoads.delete(uid);
+  }
 }
 
 export async function saveAccountWorkspaceToCloud(
@@ -207,12 +245,20 @@ export async function saveAccountWorkspaceToCloud(
   if (!uid) return;
   try {
     const ref = doc(db, 'excode_workspaces', uid);
-    // Batasi ukuran payload agar aman di Firestore (< 1MB)
-    const compactProjects = projects.slice(0, 30);
+    // Batasi ukuran payload agar cepat dikirim & aman di bawah limit Nginx/Firestore
+    const compactProjects = projects.slice(0, 25).map((p: any) => ({
+      ...p,
+      nodes: Array.isArray(p?.nodes)
+        ? p.nodes.map((n: any) =>
+            n?.type === 'file' && typeof n.content === 'string' && n.content.length > 35000
+              ? { ...n, content: n.content.slice(0, 35000) }
+              : n
+          )
+        : []
+    }));
     const payload: Record<string, any> = {
       projects: compactProjects,
-      aiAnalyses,
-      updatedAt: Date.now()
+      aiAnalyses
     };
     if (onboardingProfile && typeof onboardingProfile === 'object') {
       payload.onboardingProfile = onboardingProfile;
@@ -223,21 +269,32 @@ export async function saveAccountWorkspaceToCloud(
     if (gamification && typeof gamification === 'object') {
       payload.gamification = gamification;
     }
+
+    const digest = JSON.stringify(payload);
+    if (lastSavedWorkspaceDigest.get(uid) === digest) {
+      return;
+    }
+    lastSavedWorkspaceDigest.set(uid, digest);
+
+    const payloadWithTs = { ...payload, updatedAt: Date.now() };
+    const normalized = normalizeWorkspaceData(payloadWithTs);
+    if (normalized) {
+      accountWorkspaceCache.set(uid, { ts: Date.now(), data: normalized });
+    }
+
     const syncToMySQL = async () => {
-      const bodyStr = JSON.stringify({ scope: `uid:${uid}`, payload });
       const res = await fetch('/api/account/workspace', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: bodyStr
+        body: JSON.stringify({ scope: `uid:${uid}`, payload: payloadWithTs })
       });
-      // Jika Nginx menolak karena ukuran > 1MB (HTTP 413), kirim versi ringkas agar tetap tersimpan di MySQL
       if (res.status === 413) {
         const trimmedProjects = compactProjects.slice(0, 10).map((p: any) => ({
           ...p,
           nodes: Array.isArray(p.nodes)
             ? p.nodes.map((n: any) =>
-                n?.type === 'file' && typeof n.content === 'string' && n.content.length > 20000
-                  ? { ...n, content: n.content.slice(0, 20000) }
+                n?.type === 'file' && typeof n.content === 'string' && n.content.length > 15000
+                  ? { ...n, content: n.content.slice(0, 15000) }
                   : n
               )
             : []
@@ -247,15 +304,15 @@ export async function saveAccountWorkspaceToCloud(
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             scope: `uid:${uid}`,
-            payload: { ...payload, projects: trimmedProjects }
+            payload: { ...payloadWithTs, projects: trimmedProjects }
           })
         });
       }
     };
 
     await Promise.allSettled([
-      setDoc(ref, payload, { merge: true }),
-      syncToMySQL()
+      syncToMySQL(),
+      setDoc(ref, payloadWithTs, { merge: true })
     ]);
   } catch {
     // Abaikan diam-diam jika Firestore belum diaktifkan atau offline

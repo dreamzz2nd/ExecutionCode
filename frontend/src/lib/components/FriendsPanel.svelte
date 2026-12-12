@@ -1197,7 +1197,7 @@
     </div>
 
     <!-- Kolom Kanan: Pesan Teks Pribadi & Statistik Teman -->
-    <div bind:this={detailPaneEl} class="lg:col-span-7 duo-card bg-white overflow-hidden flex flex-col min-h-[540px]">
+    <div bind:this={detailPaneEl} class="lg:col-span-7 duo-card bg-white overflow-hidden flex flex-col min-h-[420px] lg:min-h-[540px]">
       {#if selectedFriend}
         {@const langInfo = getLanguageById(selectedFriend.stats.favoriteLanguage)}
         {@const selTheme = buildDiscordThemeStyles(selectedFriend.profileTheme)}

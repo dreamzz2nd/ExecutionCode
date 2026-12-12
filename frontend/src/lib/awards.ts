@@ -286,7 +286,7 @@ export async function upsertAdminAwardOnServer(params: {
   });
   const json = await res.json().catch(() => null);
   if (!res.ok || !json?.success) {
-    throw new Error(json?.message || 'Gagal menyimpan achievement ke server.');
+    throw new Error(json?.message || `Gagal menyimpan achievement ke server (HTTP ${res.status}).`);
   }
   return next;
 }

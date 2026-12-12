@@ -2546,7 +2546,7 @@
     }}
   />
 {:else}
-  <div class="h-screen flex flex-col justify-between bg-[#f8fafc] text-[#3c3c3c] overflow-hidden {isResizingConsole ? 'select-none' : ''}">
+  <div class="min-h-screen lg:h-screen flex flex-col justify-between bg-[#f8fafc] text-[#3c3c3c] lg:overflow-hidden {isResizingConsole ? 'select-none' : ''}">
     <!-- Header Bar -->
     <Header 
       {currentStep}
@@ -2563,7 +2563,7 @@
     />
 
     <!-- Main Content: Editor Kiri + Divider Geser + Console Kanan (Full-Bleed) -->
-    <main class="w-full flex-1 min-h-0 flex flex-col lg:flex-row gap-0 items-stretch overflow-hidden bg-white">
+    <main class="w-full flex-1 min-h-0 flex flex-col lg:flex-row gap-0 items-stretch lg:overflow-hidden bg-white">
       <div class="flex-1 min-w-0 min-h-0 flex flex-col">
         <CodeViewer 
           nodes={workspaceNodes}
@@ -2602,7 +2602,7 @@
         </div>
 
         <div
-          class="w-full lg:w-(--console-w) shrink-0 min-w-0 min-h-0 flex flex-col"
+          class="w-full h-[55vh] lg:h-auto lg:w-(--console-w) shrink-0 min-w-0 min-h-0 flex flex-col border-t-2 lg:border-t-0 border-gray-200"
           style="--console-w: {consoleWidth}px;"
         >
           <OneCompilerConsole

@@ -344,7 +344,7 @@ ${closeTag}
 </script>
 
 <section class="w-full h-full min-h-0 flex flex-col">
-  <div class="overflow-hidden bg-white flex flex-col flex-1 min-h-[320px]">
+  <div class="overflow-hidden bg-white flex flex-col flex-1 min-h-[240px] sm:min-h-[320px]">
     
     <!-- Header Console ala OneCompiler + Tab Bedah AI -->
     <div class="bg-[#f8fafc] border-b-2 border-[#e5e5e5] px-3 py-2 flex flex-wrap items-center justify-between gap-2">

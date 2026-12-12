@@ -401,7 +401,7 @@
 />
 
 <section class="w-full h-full min-h-0 flex flex-col">
-  <div class="overflow-hidden bg-white flex flex-col flex-1 min-h-[380px] {isResizingExplorer ? 'select-none' : ''}">
+  <div class="overflow-hidden bg-white flex flex-col flex-1 min-h-[280px] sm:min-h-[380px] {isResizingExplorer ? 'select-none' : ''}">
     
     <!-- Bar Atas: Toggle Explorer, Icon Buka File, & History File yang Dibuka -->
     <div class="bg-[#f8fafc] border-b-2 border-[#e5e5e5] px-2.5 py-1.5 flex items-center gap-2">

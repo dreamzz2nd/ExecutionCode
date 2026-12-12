@@ -1,4 +1,4 @@
-import { listAllCloudUsers, updateCloudUserAdminFields } from './firebase';
+import { deleteCloudUserAccount, listAllCloudUsers, updateCloudUserAdminFields } from './firebase';
 
 export type UserRole = 'admin' | 'user';
 
@@ -335,6 +335,58 @@ export async function persistManagedUserUpdate(params: {
       })
     })
   ]);
+}
+
+export async function deleteManagedUserAccount(params: {
+  adminEmail?: string | null;
+  adminGithubLogin?: string | null;
+  target: AdminUserEntry;
+}): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const rawShared = localStorage.getItem(SHARED_USERS_KEY);
+    if (rawShared) {
+      const parsed = JSON.parse(rawShared) as Array<{ id?: string }>;
+      if (Array.isArray(parsed)) {
+        const filtered = parsed.filter((u) => u?.id !== params.target.id);
+        localStorage.setItem(SHARED_USERS_KEY, JSON.stringify(filtered));
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (params.adminEmail) headers['X-Admin-Email'] = params.adminEmail;
+  if (params.adminGithubLogin) headers['X-Admin-Github'] = params.adminGithubLogin;
+
+  const [, backendResult] = await Promise.allSettled([
+    deleteCloudUserAccount(params.target.id),
+    fetch('/api/admin/users/delete', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify({
+        id: params.target.id,
+        email: params.target.email,
+        github_login: params.target.githubLogin || ''
+      })
+    })
+  ]);
+
+  if (backendResult.status === 'fulfilled') {
+    try {
+      const json = (await backendResult.value.json()) as { success?: boolean; message?: string };
+      if (!backendResult.value.ok || json.success === false) {
+        return { ok: false, message: json.message || 'Gagal menghapus akun di server.' };
+      }
+    } catch {
+      if (!backendResult.value.ok) {
+        return { ok: false, message: 'Gagal menghapus akun di server.' };
+      }
+    }
+  }
+
+  return { ok: true };
 }
 
 export function loadAdminAuditLogs(): AdminAuditEntry[] {

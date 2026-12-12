@@ -101,6 +101,7 @@ func registerAdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/admin/overview", enableCORS(handleAdminOverview))
 	mux.HandleFunc("/api/admin/users", enableCORS(handleAdminUsers))
 	mux.HandleFunc("/api/admin/users/update", enableCORS(handleAdminUserUpdate))
+	mux.HandleFunc("/api/admin/users/delete", enableCORS(handleAdminUserDelete))
 }
 
 func handleAdminMe(w http.ResponseWriter, r *http.Request) {
@@ -355,5 +356,104 @@ func handleAdminUserUpdate(w http.ResponseWriter, r *http.Request) {
 	sendJSON(w, http.StatusOK, Response{
 		Success: true,
 		Message: "Status pengguna diperbarui",
+	})
+}
+
+func handleAdminUserDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost && r.Method != http.MethodDelete {
+		sendJSON(w, http.StatusMethodNotAllowed, Response{Success: false, Message: "Metode harus POST atau DELETE"})
+		return
+	}
+
+	email, ghLogin := resolveRequestIdentity(r)
+	if !isAdminIdentity(email, ghLogin) {
+		sendJSON(w, http.StatusForbidden, Response{
+			Success: false,
+			Message: "Akses ditolak: hanya admin yang dapat menghapus akun pengguna.",
+		})
+		return
+	}
+
+	var req struct {
+		ID          string `json:"id"`
+		Email       string `json:"email"`
+		GithubLogin string `json:"github_login"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		sendJSON(w, http.StatusBadRequest, Response{Success: false, Message: "Payload tidak valid"})
+		return
+	}
+
+	cleanID := strings.TrimSpace(req.ID)
+	cleanEmail := strings.ToLower(strings.TrimSpace(req.Email))
+	cleanLogin := strings.ToLower(strings.TrimSpace(req.GithubLogin))
+	if cleanID == "" && cleanEmail == "" && cleanLogin == "" {
+		sendJSON(w, http.StatusBadRequest, Response{Success: false, Message: "ID atau identitas pengguna wajib diisi"})
+		return
+	}
+
+	deletedIDs := make(map[string]bool)
+	if cleanID != "" {
+		deletedIDs[cleanID] = true
+	}
+
+	friendsStore.Lock()
+	if cleanID != "" {
+		delete(friendsStore.directory, cleanID)
+	}
+	for id, profile := range friendsStore.directory {
+		if (cleanID != "" && id == cleanID) ||
+			(cleanEmail != "" && strings.ToLower(strings.TrimSpace(profile.Email)) == cleanEmail) ||
+			(cleanLogin != "" && strings.ToLower(strings.TrimSpace(profile.GithubLogin)) == cleanLogin) {
+			// If a specific ID was given, only match that ID unless no ID was given.
+			if cleanID == "" || id == cleanID {
+				deletedIDs[id] = true
+				delete(friendsStore.directory, id)
+			}
+		}
+	}
+	for pairID, rec := range friendsStore.friendships {
+		if deletedIDs[rec.FromUserID] || deletedIDs[rec.ToUserID] {
+			delete(friendsStore.friendships, pairID)
+		}
+	}
+	for pairID, msgs := range friendsStore.messages {
+		for _, m := range msgs {
+			if deletedIDs[m.SenderID] || deletedIDs[m.ReceiverID] {
+				delete(friendsStore.messages, pairID)
+				break
+			}
+		}
+	}
+	friendsStore.Unlock()
+
+	adminOverrides.Lock()
+	for id := range deletedIDs {
+		delete(adminOverrides.roles, "id:"+id)
+		delete(adminOverrides.active, "id:"+id)
+	}
+	if cleanEmail != "" && cleanID == "" {
+		delete(adminOverrides.roles, "email:"+cleanEmail)
+		delete(adminOverrides.active, "email:"+cleanEmail)
+	}
+	if cleanLogin != "" && cleanID == "" {
+		delete(adminOverrides.roles, "gh:"+cleanLogin)
+		delete(adminOverrides.active, "gh:"+cleanLogin)
+	}
+	adminOverrides.Unlock()
+
+	rewardsAwardsStore.Lock()
+	for id := range deletedIDs {
+		delete(rewardsAwardsStore.userGrants, id)
+	}
+	rewardsAwardsStore.Unlock()
+
+	for id := range deletedIDs {
+		go dbDeleteUser(id)
+	}
+
+	sendJSON(w, http.StatusOK, Response{
+		Success: true,
+		Message: "Akun pengguna berhasil dihapus",
 	})
 }

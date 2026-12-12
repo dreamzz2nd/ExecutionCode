@@ -343,6 +343,22 @@ export async function markCloudUserOffline(userId: string): Promise<void> {
   }
 }
 
+export async function deleteCloudUserAccount(userId: string): Promise<boolean> {
+  if (!userId) return false;
+  try {
+    const rawUid = userId.replace(/^uid:/, '');
+    await Promise.allSettled([
+      deleteDoc(doc(db, 'excode_users', userId)),
+      ...(rawUid !== userId ? [deleteDoc(doc(db, 'excode_users', rawUid))] : []),
+      deleteDoc(doc(db, 'excode_workspaces', rawUid))
+    ]);
+    cloudUsersCache = null;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 let cloudUsersCache: { ts: number; users: CloudUserRecord[] } | null = null;
 let inFlightCloudUsersPromise: Promise<CloudUserRecord[] | null> | null = null;
 const CLOUD_USERS_CACHE_TTL_MS = 60_000;

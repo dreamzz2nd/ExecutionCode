@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
+    deleteManagedUserAccount,
     fetchAdminOverview,
     fetchRealManagedUsers,
     loadAdminAuditLogs,
@@ -58,6 +59,9 @@
   let clientEvents = $state<AiMetricEvent[]>(loadClientAiMetricEvents());
   let searchUser = $state('');
   let roleFilter = $state<'all' | UserRole>('all');
+  let pendingDeleteUserId = $state<string | null>(null);
+  let deletingUserId = $state<string | null>(null);
+  let userActionMessage = $state('');
 
   const mergedAiMetrics = $derived.by((): AiMetricsSnapshot => {
     const srv = overview?.ai_metrics;
@@ -252,6 +256,38 @@
       nextActive ? 'Aktifkan Pengguna' : 'Nonaktifkan Pengguna',
       `Akun ${target.name} kini berstatus ${nextActive ? 'Aktif' : 'Nonaktif'}.`
     );
+  }
+
+  function isSelfUser(user: AdminUserEntry): boolean {
+    return Boolean(currentUserId && user.id === currentUserId);
+  }
+
+  async function confirmDeleteUser(userId: string) {
+    const target = users.find((u) => u.id === userId);
+    if (!target || isSelfUser(target)) return;
+
+    deletingUserId = userId;
+    userActionMessage = '';
+    try {
+      const res = await deleteManagedUserAccount({
+        adminEmail: currentUserEmail,
+        adminGithubLogin: currentGithubLogin,
+        target
+      });
+      if (!res.ok) {
+        userActionMessage = res.message || 'Gagal menghapus akun pengguna.';
+        return;
+      }
+
+      users = users.filter((u) => u.id !== userId);
+      saveManagedUsers(users);
+      const label = target.email || (target.githubLogin ? `@${target.githubLogin}` : target.id);
+      userActionMessage = `Akun ${target.name} (${label}) berhasil dihapus permanen.`;
+      recordAudit('Hapus Akun Pengguna', `Akun ${target.name} (${label}) dihapus permanen oleh admin.`);
+    } finally {
+      deletingUserId = null;
+      pendingDeleteUserId = null;
+    }
   }
 
   function formatTime(ts: number): string {
@@ -524,6 +560,19 @@
       </div>
     </div>
 
+    {#if userActionMessage}
+      <div class="mb-3 px-3 py-2 rounded-xl bg-sky-50 border border-sky-200 text-xs font-bold text-sky-800 flex items-center justify-between gap-2">
+        <span>{userActionMessage}</span>
+        <button
+          type="button"
+          onclick={() => (userActionMessage = '')}
+          class="text-sky-600 hover:text-sky-900 font-black cursor-pointer"
+        >
+          Tutup
+        </button>
+      </div>
+    {/if}
+
     <div class="overflow-x-auto">
       <table class="w-full text-left border-collapse">
         <thead>
@@ -598,6 +647,36 @@
                   >
                     {user.active ? 'Nonaktifkan' : 'Aktifkan'}
                   </button>
+                  {#if pendingDeleteUserId === user.id}
+                    <button
+                      type="button"
+                      disabled={deletingUserId === user.id}
+                      onclick={() => confirmDeleteUser(user.id)}
+                      class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black cursor-pointer transition-colors disabled:opacity-50"
+                    >
+                      {deletingUserId === user.id ? 'Menghapus...' : 'Yakin Hapus?'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingUserId === user.id}
+                      onclick={() => (pendingDeleteUserId = null)}
+                      class="px-2 py-1 rounded-lg border-2 border-gray-200 hover:border-gray-300 text-gray-600 text-[11px] font-black cursor-pointer transition-colors"
+                    >
+                      Batal
+                    </button>
+                  {:else}
+                    <button
+                      type="button"
+                      disabled={isSelfUser(user)}
+                      title={isSelfUser(user) ? 'Tidak dapat menghapus akun yang sedang login' : 'Hapus akun pengguna secara permanen'}
+                      onclick={() => (pendingDeleteUserId = user.id)}
+                      class="px-2.5 py-1 rounded-lg border-2 text-[11px] font-black transition-colors {isSelfUser(user)
+                        ? 'border-gray-100 text-gray-300 cursor-not-allowed'
+                        : 'border-rose-200 text-rose-600 hover:bg-rose-50 hover:border-rose-400 cursor-pointer'}"
+                    >
+                      Hapus
+                    </button>
+                  {/if}
                 </div>
               </td>
             </tr>

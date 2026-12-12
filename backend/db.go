@@ -304,6 +304,20 @@ func dbUpdateUserAccess(id string, role string, active *bool) {
 	}
 }
 
+func dbDeleteUser(id string) {
+	if mysqlDB == nil || id == "" {
+		return
+	}
+	rawID := strings.TrimPrefix(id, "uid:")
+	uidScope := "uid:" + rawID
+
+	_, _ = mysqlDB.Exec(`DELETE FROM excode_users WHERE id = ?`, id)
+	_, _ = mysqlDB.Exec(`DELETE FROM excode_friendships WHERE from_user_id = ? OR to_user_id = ?`, id, id)
+	_, _ = mysqlDB.Exec(`DELETE FROM excode_messages WHERE sender_id = ? OR receiver_id = ?`, id, id)
+	_, _ = mysqlDB.Exec(`DELETE FROM excode_user_rewards WHERE user_id = ?`, id)
+	_, _ = mysqlDB.Exec(`DELETE FROM excode_user_workspaces WHERE account_scope = ? OR account_scope = ? OR account_scope = ?`, id, rawID, uidScope)
+}
+
 func dbUpsertFriendship(rec FriendshipRecord) {
 	if mysqlDB == nil || rec.ID == "" {
 		return

@@ -1,6 +1,7 @@
 <script lang="ts">
   import UserAvatar from './UserAvatar.svelte';
   import FlatIcon from './FlatIcon.svelte';
+  import momoHyperFlyImg from '../../assets/momo-hyper-fly.png';
   import { sound } from '../audio';
   import type { FriendProfile } from '../friends';
   import { getNextWeekResetCountdownLabel } from '../leaderboard';
@@ -132,49 +133,155 @@
   }
 </script>
 
-<div class="space-y-5">
-  <!-- ================= HERO BANNER STATUS HYPER CODE ================= -->
-  <div
-    class="duo-card p-6 text-white relative overflow-hidden"
-    style="background: {isHyperActive
-      ? 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #ec4899 100%)'
-      : 'linear-gradient(135deg, #1cb0f6 0%, #2563eb 60%, #4f46e5 100%)'}; border-color: {isHyperActive ? '#4338ca' : '#1899d6'};"
-  >
-    <div class="flex flex-wrap items-start justify-between gap-4 relative z-10">
-      <div class="space-y-2 max-w-xl">
-        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 text-[11px] font-black uppercase tracking-wider">
-          <FlatIcon name={isHyperActive ? 'bolt' : 'crown'} sizeClass="w-3.5 h-3.5" />
-          <span>{isHyperActive ? 'HYPER CODE AKTIF' : 'EXCODE HYPER CODE'}</span>
-        </span>
+<div class="w-full space-y-6">
+  {#if !isHyperActive}
+    <!-- ================= HERO PERBANDINGAN HYPER CODE FULLSCREEN ================= -->
+    <div class="w-full bg-white">
+      <div class="bg-gradient-to-b from-[#071126] via-[#0e1f45] to-[#163063] text-white pt-5 pb-20 px-5 sm:px-10 relative overflow-hidden text-center">
+        <div class="max-w-5xl mx-auto flex items-center justify-between mb-3 relative z-10">
+          <button
+            type="button"
+            onclick={() => onNavigateTab('learn')}
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-black cursor-pointer transition-colors"
+          >
+            <span>←</span>
+            <span>Kembali</span>
+          </button>
+          <span class="inline-block px-3 py-1 rounded-lg bg-gradient-to-r from-[#2dd4bf] via-[#3b82f6] to-[#ec4899] text-white font-black italic text-xs tracking-wider uppercase shadow-sm">
+            HYPER
+          </span>
+        </div>
 
-        <h1 class="text-2xl sm:text-3xl font-black leading-tight">
-          {#if isOwnActive}
-            Kamu Berlangganan {activePlanSpec?.name || 'Hyper Code'}!
-          {:else if isFamilyActive && familyMembership}
-            Anggota Family Hyper Code!
-          {:else}
-            Upgrade Belajar ke Hyper Code
-          {/if}
+        <h1 class="text-2xl sm:text-3xl font-black leading-snug max-w-lg mx-auto relative z-10">
+          Peluangmu untuk menguasai coding <span class="text-[#58cc02]">4,2x</span> lebih besar!
         </h1>
 
-        <p class="text-xs sm:text-sm font-bold text-white/90 leading-relaxed">
-          {#if isOwnActive}
-            Aktif • {getRemainingDaysLabel(subscription.expiresAt)}. Nikmati pengalaman bebas iklan, kapasitas Batre Energi (maks. 25) & Nyawa (maks. 5) dengan refill harian, Family hingga 3 teman, dan +25 Diamond setiap minggu.
-          {:else if isFamilyActive && familyMembership}
-            Kamu diundang oleh <strong>{familyMembership.ownerName}</strong> ({getRemainingDaysLabel(familyMembership.expiresAt)}). Semua benefit Hyper Code aktif di akunmu!
-          {:else}
-            Mulai uji coba hanya <strong>Rp 5.000</strong> di bulan pertama — bebas iklan, Batre Energi (maks. 25) & Nyawa (maks. 5) refill harian, undang 3 teman Family, dan bonus 25 Diamond mingguan!
-          {/if}
-        </p>
+        <!-- Karakter Terbang + Jejak Awan ala Duolingo Super -->
+        <div class="relative mt-6 mb-1 flex items-center justify-center z-10">
+          <span class="absolute -translate-x-24 -translate-y-6 text-sky-200/90 text-xs animate-pulse">✦</span>
+          <span class="absolute translate-x-24 -translate-y-4 text-fuchsia-200/90 text-sm animate-pulse">✦</span>
+          <div class="hyper-trail-beam"></div>
+          <div class="w-36 h-36 rounded-full bg-gradient-to-tr from-emerald-400/35 via-sky-400/35 to-fuchsia-500/35 blur-xl absolute"></div>
+          <img
+            src={momoHyperFlyImg}
+            alt="Hyper Momo Terbang"
+            class="hyper-fly-mascot relative w-36 h-36 sm:w-44 sm:h-44 object-contain drop-shadow-2xl select-none"
+          />
+        </div>
+
+        <!-- Lengkungan Awan Putih -->
+        <svg viewBox="0 0 1440 120" preserveAspectRatio="none" class="absolute bottom-0 left-0 w-full h-12 sm:h-16 text-white fill-current z-20">
+          <path d="M0,96 C140,30 280,30 420,86 C540,40 680,10 820,66 C960,18 1120,25 1260,78 C1340,55 1400,60 1440,84 L1440,120 L0,120 Z"></path>
+        </svg>
       </div>
 
-      <div class="bg-white/15 backdrop-blur-xs rounded-2xl p-3.5 border border-white/25 min-w-[185px] space-y-1.5">
-        <p class="text-[10px] font-black uppercase tracking-wider text-white/80">Status Minggu Ini</p>
-        <p class="text-lg font-black flex items-center gap-1.5">
-          <FlatIcon name="diamond" sizeClass="w-5 h-5 text-sky-200" />
-          <span>{xp} Diamond</span>
-        </p>
-        {#if isHyperActive}
+      <div class="px-5 sm:px-8 pb-6 pt-3 space-y-6">
+        <!-- Tabel Perbandingan Gratis vs Hyper -->
+        <div class="max-w-lg mx-auto">
+          <div class="grid grid-cols-12 items-center pb-2 border-b border-gray-200">
+            <div class="col-span-6"></div>
+            <div class="col-span-3 text-center text-xs font-black uppercase tracking-wider text-gray-500">
+              GRATIS
+            </div>
+            <div class="col-span-3 text-center py-2 rounded-t-2xl bg-[#e0e7ff]/65">
+              <span class="inline-block px-2 py-0.5 rounded-md bg-gradient-to-r from-[#2dd4bf] via-[#3b82f6] to-[#ec4899] text-white font-black italic text-[10px] tracking-wider uppercase">
+                HYPER
+              </span>
+            </div>
+          </div>
+
+          <div class="divide-y divide-gray-100 text-xs sm:text-sm font-bold text-gray-700">
+            <div class="grid grid-cols-12 items-center">
+              <div class="col-span-6 py-3 pr-2">Materi Pelajaran Lengkap</div>
+              <div class="col-span-3 py-3 text-center text-gray-800 font-black">✓</div>
+              <div class="col-span-3 py-3 text-center bg-[#e0e7ff]/65 text-[#4f46e5] font-black">✓</div>
+            </div>
+            <div class="grid grid-cols-12 items-center">
+              <div class="col-span-6 py-3 pr-2">Hati &amp; Energi Refill Harian</div>
+              <div class="col-span-3 py-3 text-center text-gray-300 font-black">–</div>
+              <div class="col-span-3 py-3 text-center bg-[#e0e7ff]/65 text-[#4f46e5] font-black">✓</div>
+            </div>
+            <div class="grid grid-cols-12 items-center">
+              <div class="col-span-6 py-3 pr-2">Bebas Iklan</div>
+              <div class="col-span-3 py-3 text-center text-gray-300 font-black">–</div>
+              <div class="col-span-3 py-3 text-center bg-[#e0e7ff]/65 text-[#4f46e5] font-black">✓</div>
+            </div>
+            <div class="grid grid-cols-12 items-center">
+              <div class="col-span-6 py-3 pr-2">+25 Diamond Mingguan</div>
+              <div class="col-span-3 py-3 text-center text-gray-300 font-black">–</div>
+              <div class="col-span-3 py-3 text-center bg-[#e0e7ff]/65 text-[#4f46e5] font-black">✓</div>
+            </div>
+            <div class="grid grid-cols-12 items-center">
+              <div class="col-span-6 py-3 pr-2">Family Hingga 3 Teman</div>
+              <div class="col-span-3 py-3 text-center text-gray-300 font-black">–</div>
+              <div class="col-span-3 py-3 text-center bg-[#e0e7ff]/65 rounded-b-2xl text-[#4f46e5] font-black">✓</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="max-w-md mx-auto space-y-3 text-center">
+          <button
+            type="button"
+            onclick={() => document.getElementById('hyper-plans')?.scrollIntoView({ behavior: 'smooth' })}
+            class="w-full py-3 px-5 rounded-2xl bg-[#4f46e5] hover:bg-[#4338ca] border-b-4 border-[#3730a3] active:border-b-0 active:translate-y-0.5 text-white font-black text-xs sm:text-sm uppercase tracking-wider cursor-pointer transition-all"
+          >
+            MULAI SEBULAN GRATISKU
+          </button>
+          <button
+            type="button"
+            onclick={() => onNavigateTab('learn')}
+            class="block mx-auto text-xs font-black uppercase tracking-wider text-[#1cb0f6] hover:text-[#1899d6] cursor-pointer py-1"
+          >
+            TIDAK, TERIMA KASIH
+          </button>
+        </div>
+      </div>
+    </div>
+  {:else}
+    <!-- ================= HERO BANNER STATUS HYPER CODE AKTIF ================= -->
+    <div class="max-w-4xl mx-auto px-4 sm:px-6 pt-6 space-y-3">
+      <button
+        type="button"
+        onclick={() => onNavigateTab('learn')}
+        class="duo-btn duo-outline px-3 py-1.5 text-xs gap-1.5 bg-white!"
+      >
+        <span>←</span>
+        <span>Kembali ke Belajar</span>
+      </button>
+      <div
+        class="duo-card p-6 text-white relative overflow-hidden"
+        style="background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #ec4899 100%); border-color: #4338ca;"
+      >
+      <div class="flex flex-wrap items-start justify-between gap-4 relative z-10">
+        <div class="space-y-2 max-w-xl">
+          <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 text-[11px] font-black uppercase tracking-wider">
+            <FlatIcon name="bolt" sizeClass="w-3.5 h-3.5" />
+            <span>HYPER CODE AKTIF</span>
+          </span>
+
+          <h1 class="text-2xl sm:text-3xl font-black leading-tight">
+            {#if isOwnActive}
+              Kamu Berlangganan {activePlanSpec?.name || 'Hyper Code'}!
+            {:else if isFamilyActive && familyMembership}
+              Anggota Family Hyper Code!
+            {/if}
+          </h1>
+
+          <p class="text-xs sm:text-sm font-bold text-white/90 leading-relaxed">
+            {#if isOwnActive}
+              Aktif • {getRemainingDaysLabel(subscription.expiresAt)}. Nikmati pengalaman bebas iklan, kapasitas Batre Energi (maks. 25) & Nyawa (maks. 5) dengan refill harian, Family hingga 3 teman, dan +25 Diamond setiap minggu.
+            {:else if isFamilyActive && familyMembership}
+              Kamu diundang oleh <strong>{familyMembership.ownerName}</strong> ({getRemainingDaysLabel(familyMembership.expiresAt)}). Semua benefit Hyper Code aktif di akunmu!
+            {/if}
+          </p>
+        </div>
+
+        <div class="bg-white/15 backdrop-blur-xs rounded-2xl p-3.5 border border-white/25 min-w-[185px] space-y-1.5">
+          <p class="text-[10px] font-black uppercase tracking-wider text-white/80">Status Minggu Ini</p>
+          <p class="text-lg font-black flex items-center gap-1.5">
+            <FlatIcon name="diamond" sizeClass="w-5 h-5 text-sky-200" />
+            <span>{xp} Diamond</span>
+          </p>
           <p class="text-[11px] font-extrabold text-emerald-200">
             {rewardClaimedThisWeek
               ? `✓ Bonus +${HYPER_WEEKLY_DIAMOND_REWARD} Diamond minggu ini diterima`
@@ -183,14 +290,13 @@
           <p class="text-[10px] font-bold text-white/75">
             Bonus berikutnya dlm {getNextWeekResetCountdownLabel()}
           </p>
-        {:else}
-          <p class="text-[11px] font-bold text-white/85">
-            +{HYPER_WEEKLY_DIAMOND_REWARD} Diamond / minggu untuk member
-          </p>
-        {/if}
+        </div>
       </div>
     </div>
-  </div>
+    </div>
+  {/if}
+
+  <div class="max-w-4xl mx-auto px-4 sm:px-6 pb-12 space-y-5">
 
   {#if actionNotice}
     <div class="duo-card p-4 bg-[#d7ffb8] border-[#58cc02] flex items-center justify-between gap-3 animate-pop">
@@ -221,6 +327,7 @@
     </div>
   {/if}
 
+  {#if isHyperActive}
   <!-- ================= 4 BENEFIT HYPER CODE ================= -->
   <div class="duo-card p-5 bg-white space-y-3.5">
     <h2 class="text-sm font-black uppercase tracking-wider text-gray-400">
@@ -240,15 +347,21 @@
       {/each}
     </div>
   </div>
+  {/if}
 
   <!-- ================= 3 PILIHAN PAKET BERLANGGANAN ================= -->
-  <div class="space-y-3">
-    <div class="flex items-center justify-between px-1">
-      <h2 class="text-sm font-black uppercase tracking-wider text-gray-400">
-        PILIH PAKET BERLANGGANAN
+  <div id="hyper-plans" class="space-y-4 {!isHyperActive ? 'pt-6 border-t border-gray-100' : ''}">
+    <div class="{!isHyperActive ? 'text-center space-y-1' : 'flex flex-wrap items-center justify-between gap-2 px-1'}">
+      <h2 class="{!isHyperActive ? 'text-lg sm:text-xl font-black text-gray-800' : 'text-sm font-black uppercase tracking-wider text-gray-400'}">
+        {!isHyperActive ? 'Pilih Paket Hyper Code' : 'PILIH PAKET BERLANGGANAN'}
       </h2>
+      {#if !isHyperActive}
+        <p class="text-xs font-bold text-gray-400">
+          Semua paket sudah termasuk bebas iklan, +25 Diamond/minggu, &amp; 3 slot Family.
+        </p>
+      {/if}
       {#if subscription.hasUsedTrial}
-        <span class="text-[11px] font-black text-amber-600">
+        <span class="block text-[11px] font-black text-amber-600">
           Paket uji coba sudah digunakan • Lanjutkan dengan paket bulanan atau tahunan
         </span>
       {/if}
@@ -324,6 +437,7 @@
     </div>
   </div>
 
+  {#if isHyperActive}
   <!-- ================= KELOLA FAMILY HYPER CODE (3 TEMAN) ================= -->
   <div class="duo-card p-5 bg-white space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -449,6 +563,8 @@
       </div>
     {/if}
   </div>
+  {/if}
+  </div>
 </div>
 
 <!-- ================= MODAL KONFIRMASI PEMBAYARAN ================= -->
@@ -528,3 +644,68 @@
     </div>
   </div>
 {/if}
+
+<style>
+  @keyframes hyperFlyLaunch {
+    0% {
+      opacity: 0;
+      transform: translateY(115px) scale(0.72) rotate(-8deg);
+    }
+    65% {
+      opacity: 1;
+      transform: translateY(-10px) scale(1.04) rotate(2deg);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1) rotate(0deg);
+    }
+  }
+
+  @keyframes hyperFlyFloat {
+    0%,
+    100% {
+      transform: translateY(0px) rotate(0deg);
+    }
+    50% {
+      transform: translateY(-9px) rotate(1.5deg);
+    }
+  }
+
+  @keyframes hyperTrailExpand {
+    0% {
+      opacity: 0;
+      transform: translateY(80px) scaleY(0.2);
+    }
+    50% {
+      opacity: 0.95;
+    }
+    100% {
+      opacity: 0.9;
+      transform: translateY(0) scaleY(1);
+    }
+  }
+
+  .hyper-fly-mascot {
+    animation:
+      hyperFlyLaunch 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards,
+      hyperFlyFloat 3.2s ease-in-out 0.85s infinite;
+  }
+
+  .hyper-trail-beam {
+    position: absolute;
+    top: 46%;
+    width: 72px;
+    height: 150px;
+    border-radius: 9999px 9999px 0 0;
+    background: linear-gradient(
+      to bottom,
+      rgba(255, 255, 255, 0.85) 0%,
+      rgba(224, 231, 255, 0.95) 55%,
+      rgba(255, 255, 255, 1) 100%
+    );
+    filter: blur(0.5px);
+    transform-origin: bottom center;
+    animation: hyperTrailExpand 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    pointer-events: none;
+  }
+</style>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import momoImg from '../../assets/momo.png';
+  import momoHyperImg from '../../assets/momo-hyper.png';
   import iconBook from '../../assets/icons/icon-1-book.png';
   import iconMedal from '../../assets/icons/icon-2-medal.png';
   import iconChecklist from '../../assets/icons/icon-4-checklist.png';
@@ -997,55 +998,56 @@
   });
 </script>
 
-<div class="min-h-screen w-full overflow-x-clip bg-white text-[#3c3c3c] flex flex-col md:flex-row pb-24 md:pb-0">
+<div class="min-h-screen w-full overflow-x-clip bg-white text-[#3c3c3c] flex flex-col md:flex-row {activeTab === 'subscription' ? 'pb-0' : 'pb-24 md:pb-0'}">
+  {#if activeTab !== 'subscription'}
   <!-- ================= LEFT SIDEBAR ================= -->
-  <aside class="hidden md:flex md:w-60 lg:w-64 shrink-0 flex-col border-r-2 border-gray-200 bg-white sticky top-0 h-screen overflow-y-auto px-3.5 py-5">
-    <div class="px-2.5 mb-5 flex items-center gap-2.5 shrink-0">
+  <aside class="hidden md:flex md:w-64 lg:w-[272px] shrink-0 flex-col border-r-2 border-gray-200 bg-white sticky top-0 h-screen px-3.5 py-4">
+    <div class="px-2 mb-3 flex items-center gap-2.5 shrink-0">
       <img src={momoImg} alt="ExCode" class="w-8 h-8 object-contain" />
-      <span class="font-black text-2xl lg:text-3xl text-[#58cc02] tracking-tight">excode</span>
+      <span class="font-black text-2xl lg:text-[26px] text-[#58cc02] tracking-tight">excode</span>
     </div>
 
-    <nav class="flex flex-col gap-1.5 flex-1 min-h-0">
+    <nav class="flex flex-col gap-0.5 flex-1 min-h-0 overflow-y-auto pr-0.5">
       <button
         onclick={() => switchMainTab('learn')}
-        class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'learn'
+        class="flex items-center gap-3 px-3 py-[clamp(0.45rem,1vh,0.65rem)] rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 shrink-0 {activeTab === 'learn'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
-        <img src={iconBook} alt="" class="w-7 h-7 object-contain shrink-0" />
+        <img src={iconBook} alt="" class="w-[clamp(1.625rem,3.3vh,2rem)] h-[clamp(1.625rem,3.3vh,2rem)] object-contain shrink-0" />
         <span>Belajar</span>
       </button>
 
       <button
         onclick={() => switchMainTab('workspace', false)}
-        class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'workspace'
+        class="flex items-center gap-3 px-3 py-[clamp(0.45rem,1vh,0.65rem)] rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 shrink-0 {activeTab === 'workspace'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
-        <img src={iconChecklist} alt="" class="w-7 h-7 object-contain shrink-0" />
+        <img src={iconChecklist} alt="" class="w-[clamp(1.625rem,3.3vh,2rem)] h-[clamp(1.625rem,3.3vh,2rem)] object-contain shrink-0" />
         <span>Bedah Kode</span>
       </button>
 
       {#if isLoggedIn}
         <button
           onclick={() => switchMainTab('leaderboard')}
-          class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'leaderboard'
+          class="flex items-center gap-3 px-3 py-[clamp(0.45rem,1vh,0.65rem)] rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 shrink-0 {activeTab === 'leaderboard'
             ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
             : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
         >
-          <img src={iconMedal} alt="" class="w-7 h-7 object-contain shrink-0" />
+          <img src={iconMedal} alt="" class="w-[clamp(1.625rem,3.3vh,2rem)] h-[clamp(1.625rem,3.3vh,2rem)] object-contain shrink-0" />
           <span>Papan Skor</span>
         </button>
       {/if}
 
       <button
         onclick={() => switchMainTab('quests')}
-        class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'quests'
+        class="flex items-center justify-between gap-2 px-3 py-[clamp(0.45rem,1vh,0.65rem)] rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 shrink-0 {activeTab === 'quests'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
-        <span class="flex items-center gap-3.5 min-w-0">
-          <img src={iconMountain} alt="" class="w-7 h-7 object-contain shrink-0" />
+        <span class="flex items-center gap-3 min-w-0">
+          <img src={iconMountain} alt="" class="w-[clamp(1.625rem,3.3vh,2rem)] h-[clamp(1.625rem,3.3vh,2rem)] object-contain shrink-0" />
           <span>Misi</span>
         </span>
         {#if claimableQuestsCount > 0}
@@ -1057,12 +1059,12 @@
 
       <button
         onclick={() => switchMainTab('awards')}
-        class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'awards'
+        class="flex items-center justify-between gap-2 px-3 py-[clamp(0.45rem,1vh,0.65rem)] rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 shrink-0 {activeTab === 'awards'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
-        <span class="flex items-center gap-3.5 min-w-0">
-          <img src={iconAwards} alt="" class="w-7 h-7 object-contain shrink-0" />
+        <span class="flex items-center gap-3 min-w-0">
+          <img src={iconAwards} alt="" class="w-[clamp(1.625rem,3.3vh,2rem)] h-[clamp(1.625rem,3.3vh,2rem)] object-contain shrink-0" />
           <span class="truncate">Penghargaan</span>
         </span>
         <span class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 text-[10px] font-black leading-none shrink-0">
@@ -1072,13 +1074,13 @@
 
       <button
         onclick={() => switchMainTab('friends')}
-        class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'friends'
+        class="flex items-center justify-between gap-2 px-3 py-[clamp(0.45rem,1vh,0.65rem)] rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 shrink-0 {activeTab === 'friends'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
-        <span class="flex items-center gap-3.5 min-w-0">
+        <span class="flex items-center gap-3 min-w-0">
           <span class="relative shrink-0">
-            <img src={iconFriends} alt="" class="w-7 h-7 object-contain shrink-0" />
+            <img src={iconFriends} alt="" class="w-[clamp(1.625rem,3.3vh,2rem)] h-[clamp(1.625rem,3.3vh,2rem)] object-contain shrink-0" />
             {#if incomingFriendRequests.length > 0}
               <span class="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5" aria-hidden="true">
                 <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
@@ -1096,42 +1098,23 @@
       </button>
 
       <button
-        onclick={() => switchMainTab('subscription')}
-        class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'subscription'
-          ? 'bg-amber-50 border-amber-300 text-amber-600'
-          : isHyperCodeActive
-            ? 'bg-gradient-to-r from-amber-50/70 to-yellow-50/70 border-amber-200/70 text-amber-700 hover:bg-amber-50'
-            : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
-      >
-        <span class="flex items-center gap-3.5 min-w-0">
-          <img src={iconHypercode} alt="" class="w-7 h-7 object-contain shrink-0" />
-          <span class="truncate">Hyper Code</span>
-        </span>
-        {#if isHyperCodeActive}
-          <span class="px-2 py-0.5 rounded-full bg-amber-400 text-white text-[9px] font-black leading-none shrink-0">
-            {isHyperOwnActive ? 'AKTIF' : isHyperFamilyMember ? 'FAM' : 'AKTIF'}
-          </span>
-        {/if}
-      </button>
-
-      <button
         onclick={() => switchMainTab('profile')}
-        class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'profile'
+        class="flex items-center gap-3 px-3 py-[clamp(0.45rem,1vh,0.65rem)] rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 shrink-0 {activeTab === 'profile'
           ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
           : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
       >
-        <img src={iconProfile} alt="" class="w-7 h-7 object-contain shrink-0" />
+        <img src={iconProfile} alt="" class="w-[clamp(1.625rem,3.3vh,2rem)] h-[clamp(1.625rem,3.3vh,2rem)] object-contain shrink-0" />
         <span>Profil</span>
       </button>
 
       {#if userRole === 'admin'}
         <button
           onclick={() => switchMainTab('admin')}
-          class="flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl font-black text-[13px] tracking-wide uppercase transition-all cursor-pointer border-2 {activeTab === 'admin'
+          class="flex items-center gap-3 px-3 py-[clamp(0.45rem,1vh,0.65rem)] rounded-xl font-black text-sm tracking-wide uppercase transition-all cursor-pointer border-2 shrink-0 {activeTab === 'admin'
             ? 'bg-[#ddf4ff] border-[#84d8ff] text-[#1cb0f6]'
             : 'bg-white border-transparent text-gray-500 hover:bg-gray-100'}"
         >
-          <img src={iconAdmin} alt="" class="w-7 h-7 object-contain shrink-0" />
+          <img src={iconAdmin} alt="" class="w-[clamp(1.625rem,3.3vh,2rem)] h-[clamp(1.625rem,3.3vh,2rem)] object-contain shrink-0" />
           <span>Admin</span>
         </button>
       {/if}
@@ -1206,10 +1189,11 @@
       {/if}
     </div>
   </div>
+  {/if}
 
   <!-- ================= CENTER MAIN CONTENT ================= -->
-  <main class="flex-1 min-w-0 px-3 sm:px-6 lg:px-8 {activeTab === 'learn' && activePathLesson ? 'py-3' : 'py-4 sm:py-6'} flex justify-center">
-    <div class="w-full min-w-0 {activeTab === 'workspace' ? (isImportRepoView ? 'max-w-[760px]' : 'max-w-5xl') : activeTab === 'admin' || activeTab === 'friends' || activeTab === 'profile' || activeTab === 'awards' ? 'max-w-5xl' : activeTab === 'subscription' ? 'max-w-4xl' : activeTab === 'quests' ? 'max-w-2xl' : activeTab === 'learn' && activePathLesson ? 'max-w-3xl' : 'max-w-[580px]'}">
+  <main class="flex-1 min-w-0 {activeTab === 'subscription' ? 'p-0' : `px-3 sm:px-6 lg:px-8 ${activeTab === 'learn' && activePathLesson ? 'py-3' : 'py-4 sm:py-6'}`} flex justify-center">
+    <div class="w-full min-w-0 {activeTab === 'subscription' ? 'max-w-none' : activeTab === 'workspace' ? (isImportRepoView ? 'max-w-[760px]' : 'max-w-5xl') : activeTab === 'admin' || activeTab === 'friends' || activeTab === 'profile' || activeTab === 'awards' ? 'max-w-5xl' : activeTab === 'quests' ? 'max-w-2xl' : activeTab === 'learn' && activePathLesson ? 'max-w-3xl' : 'max-w-[580px]'}">
       {#if activeTab === 'learn'}
         {#if activePathLesson}
           <ChallengePlayer
@@ -2460,6 +2444,37 @@
       </button>
     </div>
 
+      <!-- Card Promo Hyper Code (Tema Putih ExCode) -->
+      <div class="duo-card bg-white p-4 space-y-3.5 relative overflow-hidden">
+        <div class="flex items-start justify-between gap-2 relative z-10">
+          <div class="space-y-1.5 min-w-0 flex-1">
+            <span class="inline-block px-2.5 py-0.5 rounded-md bg-gradient-to-r from-[#2dd4bf] via-[#3b82f6] to-[#ec4899] text-white font-black italic text-[11px] tracking-wider uppercase shadow-xs">
+              HYPER
+            </span>
+            <h3 class="text-base font-black text-gray-800 leading-tight pt-1">
+              {isHyperCodeActive ? 'Hyper Code Aktif!' : 'Coba Hyper Code'}
+            </h3>
+            <p class="text-xs font-bold text-gray-500 leading-relaxed">
+              {isHyperCodeActive
+                ? 'Nikmati belajar bebas iklan, +25 Diamond mingguan, dan Family 3 teman.'
+                : 'Bebas iklan, Hati & Energi tak terbatas, +25 Diamond/minggu, & Family!'}
+            </p>
+          </div>
+          <div class="relative shrink-0 w-20 h-20 flex items-center justify-center">
+            <div class="absolute inset-0 rounded-full bg-gradient-to-tr from-teal-200/60 via-sky-200/60 to-purple-200/60 blur-md"></div>
+            <img src={momoHyperImg} alt="Hyper Momo" class="relative w-20 h-20 object-contain drop-shadow-sm" />
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onclick={() => switchMainTab('subscription')}
+          class="w-full py-2.5 px-3 rounded-xl bg-[#4f46e5] hover:bg-[#4338ca] border-b-4 border-[#3730a3] active:border-b-0 active:translate-y-0.5 text-white font-black text-xs uppercase tracking-wider cursor-pointer transition-all"
+        >
+          {isHyperCodeActive ? 'KELOLA HYPER CODE' : 'MULAI SEBULAN GRATISKU'}
+        </button>
+      </div>
+
     {#if activeTab !== 'quests'}
     <!-- Card 2: Misi Harian (Tema aplikasi terang dengan tata letak Peti Misi Harian) -->
     <div class="duo-card p-5 bg-white">
@@ -2552,6 +2567,7 @@
   </aside>
   {/if}
 
+  {#if activeTab !== 'subscription'}
   <!-- ================= MOBILE "LAINNYA" BOTTOM SHEET ================= -->
   {#if mobileMenuOpen}
     <div
@@ -2645,11 +2661,9 @@
         <button
           type="button"
           onclick={() => switchMainTab('subscription')}
-          class="flex items-center justify-between gap-2 p-3 rounded-2xl border-2 text-left cursor-pointer transition-colors {activeTab === 'subscription'
-            ? 'bg-amber-50 border-amber-300 text-amber-700'
-            : isHyperCodeActive
-              ? 'bg-amber-50/60 border-amber-200 text-amber-700'
-              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'}"
+          class="flex items-center justify-between gap-2 p-3 rounded-2xl border-2 text-left cursor-pointer transition-colors {isHyperCodeActive
+            ? 'bg-amber-50/60 border-amber-200 text-amber-700'
+            : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'}"
         >
           <span class="flex items-center gap-2 min-w-0">
             <img src={iconHypercode} alt="" class="w-7 h-7 object-contain shrink-0" />
@@ -2744,6 +2758,7 @@
       {/if}
     </button>
   </nav>
+  {/if}
 
   <!-- ================= POP-UP NOTIFIKASI PERMINTAAN PERTEMANAN ALA ML (POJOK KANAN BAWAH) ================= -->
   {#if popupFriendRequest}

@@ -311,10 +311,10 @@ func dbDeleteUser(id string) {
 	rawID := strings.TrimPrefix(id, "uid:")
 	uidScope := "uid:" + rawID
 
-	_, _ = mysqlDB.Exec(`DELETE FROM excode_users WHERE id = ?`, id)
-	_, _ = mysqlDB.Exec(`DELETE FROM excode_friendships WHERE from_user_id = ? OR to_user_id = ?`, id, id)
-	_, _ = mysqlDB.Exec(`DELETE FROM excode_messages WHERE sender_id = ? OR receiver_id = ?`, id, id)
-	_, _ = mysqlDB.Exec(`DELETE FROM excode_user_rewards WHERE user_id = ?`, id)
+	_, _ = mysqlDB.Exec(`DELETE FROM excode_users WHERE id = ? OR id = ? OR id = ?`, id, rawID, uidScope)
+	_, _ = mysqlDB.Exec(`DELETE FROM excode_friendships WHERE from_user_id IN (?, ?, ?) OR to_user_id IN (?, ?, ?)`, id, rawID, uidScope, id, rawID, uidScope)
+	_, _ = mysqlDB.Exec(`DELETE FROM excode_messages WHERE sender_id IN (?, ?, ?) OR receiver_id IN (?, ?, ?)`, id, rawID, uidScope, id, rawID, uidScope)
+	_, _ = mysqlDB.Exec(`DELETE FROM excode_user_rewards WHERE user_id IN (?, ?, ?)`, id, rawID, uidScope)
 	_, _ = mysqlDB.Exec(`DELETE FROM excode_user_workspaces WHERE account_scope = ? OR account_scope = ? OR account_scope = ?`, id, rawID, uidScope)
 }
 

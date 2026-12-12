@@ -345,15 +345,26 @@ export async function deleteManagedUserAccount(params: {
   try {
     const rawShared = localStorage.getItem(SHARED_USERS_KEY);
     if (rawShared) {
-      const parsed = JSON.parse(rawShared) as Array<{ id?: string }>;
+      const parsed = JSON.parse(rawShared) as unknown;
       if (Array.isArray(parsed)) {
-        const filtered = parsed.filter((u) => u?.id !== params.target.id);
+        const filtered = parsed.filter((u: { id?: string }) => u?.id !== params.target.id);
         localStorage.setItem(SHARED_USERS_KEY, JSON.stringify(filtered));
+      } else if (parsed && typeof parsed === 'object') {
+        const record = { ...(parsed as Record<string, { id?: string }>) };
+        delete record[params.target.id];
+        for (const [key, val] of Object.entries(record)) {
+          if (val?.id === params.target.id) {
+            delete record[key];
+          }
+        }
+        localStorage.setItem(SHARED_USERS_KEY, JSON.stringify(record));
       }
     }
   } catch {
     // ignore storage errors
   }
+
+  saveManagedUsers(loadManagedUsers().filter((u) => u.id !== params.target.id));
 
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (params.adminEmail) headers['X-Admin-Email'] = params.adminEmail;

@@ -1,5 +1,8 @@
 <script lang="ts">
   import momoImg from '../../assets/momo.png';
+  import avatarFemale1 from '../../assets/avatars/avatar-female-1.jpg';
+  import avatarFemale2 from '../../assets/avatars/avatar-female-2.jpg';
+  import avatarMale1 from '../../assets/avatars/avatar-male-1.jpg';
   import TechIcon from './TechIcon.svelte';
   import UserAvatar from './UserAvatar.svelte';
   import { sound } from '../audio';
@@ -15,10 +18,14 @@
     type AvatarMode,
     type ExperienceLevel,
     type ExplanationStyle,
+    type GenderChoice,
     type LearningGoal,
     type OnboardingLanguageChoice,
     type UserOnboardingProfile
   } from '../onboarding';
+
+  const FEMALE_DEFAULT_AVATARS = [avatarFemale1, avatarFemale2];
+  const MALE_DEFAULT_AVATARS = [avatarMale1, momoImg];
 
   interface Props {
     userName?: string;
@@ -36,7 +43,8 @@
     onCancel
   }: Props = $props();
 
-  const TOTAL_STEPS = 6;
+  const isEditingPreferences = $derived(Boolean(initialProfile?.completedAt));
+  const totalSteps = $derived(isEditingPreferences ? 5 : 6);
 
   let step = $state(0);
   let experienceLevel = $state<ExperienceLevel | null>(null);
@@ -46,7 +54,9 @@
   let explanationStyle = $state<ExplanationStyle | null>(null);
   let nickname = $state('');
   let nicknameTouched = $state(false);
+  let gender = $state<GenderChoice | null>(null);
   let avatarMode = $state<AvatarMode>('default');
+  let selectedDefaultAvatarUrl = $state('');
   let uploadedAvatarUrl = $state('');
   let avatarUploadError = $state('');
   let isProcessingAvatar = $state(false);
@@ -66,11 +76,16 @@
       if (initialProfile.nickname) {
         nickname = initialProfile.nickname;
       }
+      if (initialProfile.gender) {
+        gender = initialProfile.gender;
+      }
       if (initialProfile.avatarMode) {
         avatarMode = initialProfile.avatarMode;
       }
       if (initialProfile.avatarMode === 'upload' && initialProfile.avatarUrl) {
         uploadedAvatarUrl = initialProfile.avatarUrl;
+      } else if (initialProfile.avatarUrl) {
+        selectedDefaultAvatarUrl = initialProfile.avatarUrl;
       }
     }
   });
@@ -94,8 +109,33 @@
   const resolvedPreviewAvatar = $derived.by(() => {
     if (avatarMode === 'upload' && uploadedAvatarUrl) return uploadedAvatarUrl;
     if (avatarMode === 'google' && googlePhotoUrl) return googlePhotoUrl;
+    if (selectedDefaultAvatarUrl) return selectedDefaultAvatarUrl;
     return '';
   });
+
+  function pickRandomAvatarForGender(selected: GenderChoice, avoidCurrent = true): string {
+    const pool = selected === 'female' ? FEMALE_DEFAULT_AVATARS : MALE_DEFAULT_AVATARS;
+    if (pool.length <= 1) return pool[0] || '';
+    const candidates = avoidCurrent
+      ? pool.filter((src) => src !== selectedDefaultAvatarUrl)
+      : pool;
+    const list = candidates.length > 0 ? candidates : pool;
+    return list[Math.floor(Math.random() * list.length)];
+  }
+
+  function selectGender(selected: GenderChoice) {
+    gender = selected;
+    avatarMode = 'default';
+    selectedDefaultAvatarUrl = pickRandomAvatarForGender(selected, false);
+    sound.playStep();
+  }
+
+  function rerollGenderAvatar() {
+    if (!gender) return;
+    avatarMode = 'default';
+    selectedDefaultAvatarUrl = pickRandomAvatarForGender(gender, true);
+    sound.playStep();
+  }
 
   const stepQuestions = $derived([
     `Halo ${displayUserName}, seberapa jauh pengalaman kamu dalam pemrograman?`,
@@ -185,13 +225,14 @@
     if (step === 3) return mainGoal !== null;
     if (step === 4) return explanationStyle !== null;
     return (
+      gender !== null &&
       nicknameError === '' &&
       !isProcessingAvatar &&
       (avatarMode !== 'upload' || Boolean(uploadedAvatarUrl))
     );
   });
 
-  const progressPercent = $derived(((step + 1) / TOTAL_STEPS) * 100);
+  const progressPercent = $derived(((step + 1) / totalSteps) * 100);
   const selectedLangCount = $derived(usedLanguages.includes('none') ? 0 : usedLanguages.length);
   const noneSelected = $derived(usedLanguages.includes('none'));
 
@@ -283,7 +324,7 @@
   }
 
   function handleNext() {
-    if (step === TOTAL_STEPS - 1) {
+    if (!isEditingPreferences && step === totalSteps - 1) {
       nicknameTouched = true;
     }
     if (!canContinue) {
@@ -293,19 +334,22 @@
     limitWarning = false;
     avatarUploadError = '';
 
-    if (step < TOTAL_STEPS - 1) {
+    if (step < totalSteps - 1) {
       step += 1;
       sound.playStep();
       return;
     }
 
-    if (!experienceLevel || !favoriteLanguage || !mainGoal || !explanationStyle || nicknameError) return;
-    const finalAvatarUrl =
-      avatarMode === 'upload'
+    if (!experienceLevel || !favoriteLanguage || !mainGoal || !explanationStyle) return;
+    if (!isEditingPreferences && nicknameError) return;
+
+    const finalAvatarUrl = isEditingPreferences
+      ? initialProfile?.avatarUrl
+      : avatarMode === 'upload'
         ? uploadedAvatarUrl
         : avatarMode === 'google'
           ? googlePhotoUrl
-          : '';
+          : selectedDefaultAvatarUrl || (gender ? pickRandomAvatarForGender(gender, false) : '');
 
     sound.playFanfare();
     onComplete({
@@ -314,8 +358,10 @@
       favoriteLanguage,
       mainGoal,
       explanationStyle,
-      nickname: trimmedNickname,
-      avatarMode,
+      gender: isEditingPreferences ? initialProfile?.gender : (gender ?? undefined),
+      nickname: isEditingPreferences ? initialProfile?.nickname : trimmedNickname,
+      nicknameUpdatedAt: isEditingPreferences ? initialProfile?.nicknameUpdatedAt : undefined,
+      avatarMode: isEditingPreferences ? initialProfile?.avatarMode : avatarMode,
       avatarUrl: finalAvatarUrl,
       completedAt: Date.now()
     });
@@ -345,7 +391,7 @@
       role="progressbar"
       aria-valuenow={step + 1}
       aria-valuemin={1}
-      aria-valuemax={TOTAL_STEPS}
+      aria-valuemax={totalSteps}
     >
       <div
         class="h-full bg-[#58cc02] rounded-full transition-all duration-300 ease-out relative"
@@ -356,7 +402,7 @@
     </div>
 
     <span class="text-xs font-black text-gray-400 tabular-nums shrink-0 min-w-10 text-right">
-      {step + 1} / {TOTAL_STEPS}
+      {step + 1} / {totalSteps}
     </span>
   </header>
 
@@ -375,7 +421,7 @@
             aria-hidden="true"
           ></span>
           <p class="text-[11px] font-black uppercase tracking-wider text-[#58cc02] mb-0.5">
-            Momo • Pertanyaan {step + 1} dari {TOTAL_STEPS}
+            Momo • Pertanyaan {step + 1} dari {totalSteps}
           </p>
           <h1 class="text-base sm:text-xl font-black text-[#2b2b2b] leading-snug">
             {stepQuestions[step]}
@@ -593,6 +639,36 @@
       />
 
       <div class="duo-card p-4 sm:p-5 space-y-3.5 bg-white">
+        <!-- Pilihan Gender -->
+        <div class="space-y-2 pb-3 border-b border-gray-100">
+          <p class="text-sm font-black text-gray-800">
+            Jenis Kelamin <span class="text-rose-500">*</span>
+          </p>
+          <div class="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onclick={() => selectGender('male')}
+              class="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border-2 border-b-4 text-xs font-black transition-all cursor-pointer {gender === 'male'
+                ? 'bg-[#ddf4ff] border-[#1cb0f6] text-[#1899d6]'
+                : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}"
+            >
+              <span>Laki-laki</span>
+            </button>
+            <button
+              type="button"
+              onclick={() => selectGender('female')}
+              class="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border-2 border-b-4 text-xs font-black transition-all cursor-pointer {gender === 'female'
+                ? 'bg-pink-50 border-pink-400 text-pink-600'
+                : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}"
+            >
+              <span>Wanita</span>
+            </button>
+          </div>
+          <p class="text-[11px] font-bold text-gray-400">
+            Memilih gender akan otomatis mengacak foto profil default sesuai karakter pilihanmu.
+          </p>
+        </div>
+
         <!-- Foto Profil: Upload atau Gunakan Profil Default -->
         <div class="flex flex-col sm:flex-row items-center gap-4 pb-3.5 border-b border-gray-100">
           <UserAvatar
@@ -606,7 +682,7 @@
             <div>
               <p class="text-sm font-black text-gray-800">Foto Profil</p>
               <p class="text-xs font-bold text-gray-400">
-                Upload foto pilihanmu, atau pakai profil default jika tidak ingin upload.
+                Upload foto pilihanmu, atau pakai avatar default acak sesuai gender.
               </p>
             </div>
 
@@ -622,6 +698,17 @@
                 </svg>
                 <span>{isProcessingAvatar ? 'Memproses...' : uploadedAvatarUrl ? 'Ganti Foto' : 'Upload Foto Profil'}</span>
               </button>
+              {#if gender}
+                <button
+                  type="button"
+                  onclick={rerollGenderAvatar}
+                  class="duo-btn duo-outline px-3 py-2 text-xs gap-1.5 bg-white!"
+                  title="Acak ulang avatar default"
+                >
+                  <span>🎲</span>
+                  <span>Acak Avatar</span>
+                </button>
+              {/if}
             </div>
 
             {#if avatarUploadError}
@@ -707,7 +794,7 @@
         disabled={!canContinue}
         class="duo-btn duo-green w-full sm:w-auto sm:min-w-[190px] px-7 py-3 text-sm tracking-wider"
       >
-        {step === TOTAL_STEPS - 1 ? 'SELESAI & MULAI!' : 'LANJUTKAN'}
+        {step === totalSteps - 1 ? (isEditingPreferences ? 'SIMPAN PREFERENSI!' : 'SELESAI & MULAI!') : 'LANJUTKAN'}
       </button>
     </div>
   </footer>

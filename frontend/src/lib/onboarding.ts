@@ -9,6 +9,7 @@ export type ExplanationStyle =
   | 'contoh_nyata';
 
 export type AvatarMode = 'default' | 'google' | 'upload';
+export type GenderChoice = 'male' | 'female';
 
 export interface UserOnboardingProfile {
   experienceLevel: ExperienceLevel;
@@ -16,6 +17,7 @@ export interface UserOnboardingProfile {
   favoriteLanguage: LanguageId;
   mainGoal: LearningGoal;
   explanationStyle: ExplanationStyle;
+  gender?: GenderChoice;
   nickname?: string;
   nicknameUpdatedAt?: number;
   avatarMode?: AvatarMode;
